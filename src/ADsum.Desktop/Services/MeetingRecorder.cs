@@ -44,6 +44,8 @@ public sealed class MeetingRecorder : IDisposable
 
     public RecordingResult? LastResult { get; private set; }
 
+    public string? ActiveSessionDirectory => IsRecording ? _sessionDirectory : null;
+
     public void Start(string name, string microphoneId, string outputId)
     {
         if (IsRecording)

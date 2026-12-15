@@ -2,9 +2,48 @@
 
 ADsum is a cross-platform meeting recorder designed to capture system audio and microphone streams simultaneously, transcribe the conversation, and generate actionable notes. The repository is organised following a modular architecture so the audio engine, orchestration pipeline, transcription backends, and note generators can evolve independently.
 
-## ADsum v3.2.1 desktop app
+## ADsum v4.1.0 desktop app
 
-ADsum v3.2.1 is a Windows-first .NET desktop app with a WPF UI and native WASAPI audio capture. It records the selected microphone and a WASAPI loopback stream from the selected output device at the same time, so it can capture your headset mic and the meeting audio you hear without taking exclusive control of playback.
+ADsum v4.1.0 is a Windows-first .NET desktop app with a WPF UI and native WASAPI audio capture. It records the selected microphone and a WASAPI loopback stream from the selected output device at the same time, so it can capture your headset mic and the meeting audio you hear without taking exclusive control of playback.
+
+## Install on Windows x64
+
+Download the ZIP and its matching checksum from the
+[stable release](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0).
+Run the following command in PowerShell in your download folder. Compare
+the complete hash to the value in the checksum file before extracting.
+
+```powershell
+Get-FileHash .\ADsum-v4.1.0-windows-x64.zip -Algorithm SHA256
+```
+
+Extract all files to a new folder. Finish any recording or transcription and
+close the older ADsum window before launching `ADsum.exe`. The app reuses
+`%LOCALAPPDATA%\ADsum`. Back up this folder before changing versions.
+The speech models are optional downloads for local transcription.
+The included [copy script](docs/transcript-sync.md) is optional.
+
+This release includes the Windows fix for starting the local speech worker
+in a Python virtual environment. It also retains the features below.
+
+Version 4.1.0 adds **Delete recording...** in Library. Choose audio, all saved
+transcript versions, generated minutes, or personal notes/drafts/screenshots.
+Optionally include their matching copies in Documents and OneDrive. **Delete
+everything** removes the entire meeting folder and its matching exported folders.
+The confirmation lists the exact paths and moves selected items to the Windows
+Recycle Bin. Cancel leaves them in place. OneDrive propagates deletion of its
+copies when it syncs; manually renamed copies or copies elsewhere are outside
+the listed scope. Deletion waits until recording and work on the selected meeting
+have finished. Partial deletion keeps other parts and the meeting's Library entry.
+
+Version 4.0.2 fixes transcription of meetings with silent parts. If both OpenAI passes find no speech in a part, ADsum continues with the rest of the recording and preserves the original timestamps. The transcript identifies the skipped intervals. A recording with no detected speech produces a clear message; text without speaker labels still produces an error. Interrupted connections are retried up to twice for the affected pass, keeping any completed result from the other pass.
+
+Version 4.0.1 adds **Notes & screenshots** beside your recording. Write personal
+notes with automatic draft saving, capture a selected screen area, and keep each
+item in the same folder as the audio. Recording timestamps connect these items
+to the transcript: select one and use **Find in transcript** to jump to the
+matching speaker turn. Review everything from Library, or use **Add personal
+notes** to continue a saved meeting's draft. See the [notes and screenshots guide](docs/v4-notes-and-screenshots.md).
 
 Run it from source:
 
@@ -12,7 +51,7 @@ Run it from source:
 dotnet run --project .\src\ADsum.Desktop\ADsum.Desktop.csproj
 ```
 
-The desktop app targets .NET 10 on Windows and lets the user choose a transcription model for each run. The original private local pipeline remains the default: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) runs multilingual Whisper `large-v3-turbo`, and [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) assigns meeting-global anonymous labels such as `Speaker A`, `Speaker B`, and `Speaker C`. Two opt-in OpenAI choices are also available. `gpt-4o-transcribe-diarize` provides cloud transcription with built-in speaker labels. The `gpt-transcribe` choice runs GPT Transcribe and GPT-4o Transcribe Diarize in parallel, keeps GPT Transcribe as the authoritative wording, and uses GPT-4o only for speaker labels and timestamps. Every selectable model therefore produces diarized output. Audio leaves the computer only when the user selects an OpenAI model.
+The desktop app targets .NET 10 on Windows and lets the user choose a transcription model for each run. The original private local pipeline remains the default: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) runs multilingual Whisper `large-v3-turbo`, and [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) assigns meeting-global anonymous labels such as `Speaker A`, `Speaker B`, and `Speaker C`. Two opt-in OpenAI choices are also available. `gpt-4o-transcribe-diarize` provides cloud transcription with built-in speaker labels. The `gpt-transcribe` choice runs GPT Transcribe and GPT-4o Transcribe Diarize in parallel, keeps GPT Transcribe as the authoritative wording, and uses GPT-4o only for speaker labels and timestamps. Every selectable model therefore produces diarized output. Only the cloud transcription choices upload audio. Generating minutes sends transcript text to OpenAI. Automatic naming can send an excerpt if a key is available. Set ADSUM_LOCAL_TOPIC_ONLY=1 for local naming.
 
 All transcription models run only after recording has stopped. They are not loaded during a meeting, so Teams, Zoom, Meet, and ADsum's recorder retain the computer's memory, GPU, and processor. Local speech jobs run one at a time, and a new recording immediately preempts an older local transcription job.
 
@@ -52,8 +91,8 @@ Build a Windows release artifact:
 
 The build creates:
 
-- `dist\ADsum-v3.2.1-windows-x64.zip`
-- `dist\ADsum-v3.2.1-windows-x64.zip.sha256`
+- `dist\ADsum-v4.1.0-windows-x64.zip`
+- `dist\ADsum-v4.1.0-windows-x64.zip.sha256`
 
 The ZIP is a self-contained Windows bundle that can be attached to a GitHub Release. It contains the .NET runtime, local speech worker, pinned requirements, setup script, and documentation, but no model weights or API keys. The checksum file lets a downloader verify that the ZIP arrived unchanged.
 
@@ -63,6 +102,10 @@ Each meeting is stored under `%LOCALAPPDATA%\ADsum\Recordings` in a folder named
 - `recording-compressed.mp3`
 - `transcription-<model>-<topic>.md` (one retained file per model)
 - `notes-<topic>.md`
+- `personal-note-<unique-id>.md` (your own timestamped notes and screenshot links)
+- `screenshot-<recording-time>-<unique-id>.png` (selected screen regions)
+- `personal-note-draft.json` (an unfinished note, when present)
+- `personal-notes.md` (combined notebook, refreshed by **Open notes file**)
 
 The meeting-topic field is optional. After ADsum transcribes an unnamed meeting, it generates a short topic from the transcript and renames the timestamped recording folder and original audio. A topic entered before recording is preserved and is applied to newly created files. Existing meetings that still contain `recording.wav` and older `transcription-<topic>.md` files remain supported. If the short OpenAI naming request is unavailable, ADsum derives a local keyword-based topic so the recording does not remain `Untitled meeting`.
 
@@ -76,6 +119,8 @@ Non-silent model output must contain valid timestamps and speaker labels; malfor
 
 - Dual-channel capture architecture with pluggable audio backends.
 - Windows desktop UI with microphone plus WASAPI loopback recording.
+- Personal notes, automatic draft saving, and region screenshots during recording.
+- Recording timestamps, transcript navigation, and saved capture review in Library.
 - Streaming-friendly recording pipeline that writes directly to disk.
 - In-app meeting library for reviewing previous recordings, transcripts, and minutes.
 - Storage layer backed by SQLite for recording metadata, transcripts, and notes.

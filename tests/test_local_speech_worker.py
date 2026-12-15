@@ -59,7 +59,7 @@ def _speaker_reentry_request(
         "outputPath": str(output),
         "checkpointDirectory": str(checkpoint_directory),
         "language": "mixed",
-        "hotwords": ["CERTANIA", "ADsum"],
+        "hotwords": ["NORTHWIND", "ADsum"],
         "batchSize": 8,
         "recordingComplete": True,
         "mockInference": {

@@ -20,6 +20,10 @@ public sealed record MeetingLibraryItem(
 
     public bool HasMinutes => !string.IsNullOrWhiteSpace(MinutesPath);
 
+    public int PersonalCaptureCount { get; init; }
+
+    public bool HasPersonalDraft { get; init; }
+
     public string DisplayName => $"{DateText}  {Topic}";
 
     public string DateText => StartedAt?.ToString("yyyy-MM-dd HH:mm") ?? LastWriteTime.ToString("yyyy-MM-dd HH:mm");
@@ -32,7 +36,9 @@ public sealed record MeetingLibraryItem(
 
     public string FileSummary =>
         $"{(HasRecording ? "audio" : "no audio")} - {(HasCompressedRecording ? "compressed MP3" : "MP3 pending")} - " +
-        $"{TranscriptVersions.Count} transcript{(TranscriptVersions.Count == 1 ? "" : "s")} - {(HasMinutes ? "minutes" : "no minutes")}";
+        $"{TranscriptVersions.Count} transcript{(TranscriptVersions.Count == 1 ? "" : "s")} - {(HasMinutes ? "minutes" : "no minutes")}" +
+        (PersonalCaptureCount > 0 ? $" - {PersonalCaptureCount} personal capture{(PersonalCaptureCount == 1 ? "" : "s")}" : "") +
+        (HasPersonalDraft ? " - note draft" : "");
 
     private static string FormatDuration(TimeSpan duration)
     {

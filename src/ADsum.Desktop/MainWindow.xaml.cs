@@ -24,11 +24,15 @@ public partial class MainWindow : Window
     private bool _syncingModelSelection;
     private bool _renderingLibrarySelection;
     private bool _compressionMigrationActive;
+    private string? _deletingMeetingDirectory;
 
     public MainWindow()
     {
         _transcription = new TranscriptionRouter(_recordingResources, compression: _compression);
         InitializeComponent();
+        RecordCapturePanel.RecordingOffset = () => _recorder.IsRecording ? _recorder.Elapsed : null;
+        RecordCapturePanel.FindTranscript += seconds => FindCaptureInTranscript(TranscriptBox, RecordReviewTabs, seconds);
+        LibraryCapturePanel.FindTranscript += seconds => FindCaptureInTranscript(LibraryTranscriptBox, LibraryReviewTabs, seconds);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += Timer_Tick;
         Loaded += MainWindow_Loaded;
@@ -38,6 +42,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        WindowPlacement.FitToCurrentWorkArea(this);
         SessionNameBox.Text = "";
         KeyStateText.Text = _settings.HasOpenAiKey ? "OpenAI key configured" : "OpenAI key not configured";
         InitializeGeneralSettings();
@@ -61,6 +66,7 @@ public partial class MainWindow : Window
 
     private async void TestButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!FlushCaptureDraft()) return;
         await RunRecorderActionAsync(async () =>
         {
             await _recordingResources.BeginRecordingAsync();
@@ -92,6 +98,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!FlushCaptureDraft()) return;
+
         _isRecorderBusy = true;
         UpdateUiState();
         try
@@ -110,6 +118,7 @@ public partial class MainWindow : Window
             ClearReviewNotes();
             RenderResult(null);
             ResultText.Text = "Recording...";
+            RecordReviewTabs.SelectedIndex = 0;
             _timer.Start();
             UpdateUiState();
         }
@@ -126,6 +135,8 @@ public partial class MainWindow : Window
 
     private async void StopButton_Click(object sender, RoutedEventArgs e)
     {
+        // Draft failures are reported without preventing the user from stopping audio.
+        FlushCaptureDraft();
         RecordingResult? completed = null;
         try
         {
@@ -398,6 +409,7 @@ public partial class MainWindow : Window
     {
         if (ReferenceEquals(e.Source, MainTabs) && MainTabs.SelectedIndex == 1)
         {
+            FlushCaptureDraft();
             RefreshLibrary(SelectedLibraryMeeting()?.DirectoryPath);
         }
     }
@@ -454,6 +466,76 @@ public partial class MainWindow : Window
         {
             OpenPath(item.RecordingPath);
         }
+    }
+
+    private async void LibraryDeleteButton_Click(object sender, RoutedEventArgs e)
+    {
+        var item = SelectedLibraryMeeting();
+        if (item is null || DeletionBlockedReason(item) is not null) return;
+
+        if (!FlushCaptureDraft()) return;
+        var deletion = new MeetingDeletionService(_library.RootDirectory);
+        var dialog = new DeleteRecordingDialog(item, deletion) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.Plan is not { } plan) return;
+
+        // A modal confirmation pumps the dispatcher; check again in case work started or finished.
+        if (DeletionBlockedReason(item) is { } reason)
+        {
+            MessageBox.Show(this, reason, "Recording is busy", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (!FlushCaptureDraft()) return;
+
+        var displayedInRecorder = IsDisplayedLastResult(item.DirectoryPath);
+        if (SamePath(RecordCapturePanel.SessionDirectory, item.DirectoryPath))
+            RecordCapturePanel.SetSession(null);
+
+        var key = NormalizedPath(item.DirectoryPath);
+        _deletingMeetingDirectory = item.DirectoryPath;
+        _meetingJobs.Add(key, new MeetingJob("Deleting recording", "Moving to Recycle Bin"));
+        LibraryActionStatus.Text = $"Moving \"{item.Topic}\" to the Recycle Bin...";
+        UpdateUiState();
+        try
+        {
+            var result = await Task.Run(() => deletion.Execute(plan));
+            if (displayedInRecorder && result.Moved > 0)
+            {
+                _lastResult = null;
+                ClearReviewNotes();
+                RenderResult(null);
+            }
+            var movedText = $"{result.Moved} item{(result.Moved == 1 ? "" : "s")} moved to the Recycle Bin.";
+            LibraryActionStatus.Text = result.Cancelled ? $"Deletion stopped. {movedText}" :
+                result.Error is not null ? $"Deletion was not completed. {movedText}" : movedText;
+            if (result.Error is not null)
+                MessageBox.Show(this, $"{movedText}\n\nCould not delete:\n{result.Error}", "Deletion not completed",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        catch (Exception ex)
+        {
+            LibraryActionStatus.Text = "The recording could not be deleted.";
+            MessageBox.Show(this, ex.Message, "Unable to delete recording", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            _meetingJobs.Remove(key);
+            _deletingMeetingDirectory = null;
+            if (displayedInRecorder) RenderResult(_lastResult);
+            RefreshLibrary();
+            UpdateUiState();
+        }
+    }
+
+    private string? DeletionBlockedReason(MeetingLibraryItem? item)
+    {
+        if (item is null) return "Select a recording first.";
+        if (_deletingMeetingDirectory is not null) return "Wait for the current deletion to finish.";
+        if (_recorder.IsRecording || _isRecorderBusy) return "Stop recording or testing devices before deleting a recording.";
+        if (_compressionMigrationActive) return "Wait for the saved-recording compression check to finish.";
+        if (ScreenCaptureService.IsSelecting) return "Finish or cancel the screenshot first.";
+        if (IsMeetingJobActive(item.DirectoryPath)) return "Wait for this recording's current job to finish.";
+        if (!Directory.Exists(item.DirectoryPath)) return "This recording folder no longer exists. Refresh the Library.";
+        return null;
     }
 
     private async void LibraryTranscribeButton_Click(object sender, RoutedEventArgs e)
@@ -625,6 +707,7 @@ public partial class MainWindow : Window
 
     private void RenderResult(RecordingResult? result)
     {
+        RecordCapturePanel.SetSession(_recorder.ActiveSessionDirectory ?? result?.SessionDirectory);
         if (result is null)
         {
             ResultText.Text = "No recording yet.";
@@ -634,10 +717,10 @@ public partial class MainWindow : Window
 
         ResultText.Text =
             $"{result.Name}\n" +
-            $"{result.Duration.TotalSeconds:F1}s\n\n" +
+            $"{result.Duration.TotalSeconds:F1}s · " +
             $"Recording: {FormatMetrics(result.Mixed)}\n" +
             $"Transcript: {SavedState(result.TranscriptPath)}\n" +
-            $"Minutes: {SavedState(result.MinutesPath)}\n\n" +
+            $"Minutes: {SavedState(result.MinutesPath)}\n" +
             $"Folder: {result.SessionDirectory}";
         UpdateLastRecordingButtons();
     }
@@ -720,13 +803,13 @@ public partial class MainWindow : Window
 
     private async Task RunLibraryCompressionMigrationAsync()
     {
-        if (_compressionMigrationActive)
+        if (_compressionMigrationActive || _deletingMeetingDirectory is not null)
         {
             return;
         }
 
         _compressionMigrationActive = true;
-        CompressLibraryButton.IsEnabled = false;
+        UpdateUiState();
         CompressionStateText.Text = "Checking saved recordings...";
         try
         {
@@ -755,7 +838,7 @@ public partial class MainWindow : Window
         finally
         {
             _compressionMigrationActive = false;
-            CompressLibraryButton.IsEnabled = true;
+            UpdateUiState();
         }
     }
 
@@ -793,6 +876,7 @@ public partial class MainWindow : Window
             await Task.Run(() => action(progress));
             job.Status = "Done";
             UpdateUiState();
+            RecordCapturePanel.Flush();
             onSuccess();
         }
         catch (OperationCanceledException)
@@ -821,18 +905,22 @@ public partial class MainWindow : Window
     {
         UpdateHeaderState();
 
-        var recorderControlsEnabled = !_isRecorderBusy && !_recorder.IsRecording;
+        var deleting = _deletingMeetingDirectory is not null;
+        var recorderControlsEnabled = !deleting && !_isRecorderBusy && !_recorder.IsRecording;
         RefreshButton.IsEnabled = recorderControlsEnabled;
         TestButton.IsEnabled = recorderControlsEnabled;
         RecordButton.IsEnabled = recorderControlsEnabled;
         StopButton.IsEnabled = _recorder.IsRecording;
         SaveKeyButton.IsEnabled = true;
         SaveGeneralButton.IsEnabled = true;
-        CompressLibraryButton.IsEnabled = !_compressionMigrationActive;
-        LibraryRefreshButton.IsEnabled = true;
-        LibraryList.IsEnabled = true;
+        CompressLibraryButton.IsEnabled = !deleting && !_compressionMigrationActive;
+        LibraryRefreshButton.IsEnabled = !deleting;
+        LibraryList.IsEnabled = !deleting;
 
         UpdateLastRecordingButtons();
+        RecordCapturePanel.SetBusy(deleting || _isRecorderBusy ||
+            RecordCapturePanel.SessionDirectory is { } captureDirectory && IsMeetingJobActive(captureDirectory));
+        LibraryCapturePanel.SetBusy(deleting || SelectedLibraryMeeting() is { } captureMeeting && IsMeetingJobActive(captureMeeting.DirectoryPath));
         UpdateVisibleLastJobStatus();
         UpdateLibrarySelectionState(SelectedLibraryMeeting());
     }
@@ -855,7 +943,7 @@ public partial class MainWindow : Window
     private void UpdateLastRecordingButtons()
     {
         var result = _lastResult;
-        var meetingIsBusy = result is not null && IsMeetingJobActive(result.SessionDirectory);
+        var meetingIsBusy = _deletingMeetingDirectory is not null || result is not null && IsMeetingJobActive(result.SessionDirectory);
         TranscribeButton.IsEnabled = !meetingIsBusy && result?.MixedPath is not null && File.Exists(result.MixedPath);
         CreateNotesButton.IsEnabled = !meetingIsBusy && result?.TranscriptPath is not null && File.Exists(result.TranscriptPath);
         OpenFolderButton.IsEnabled = !meetingIsBusy && result is not null && Directory.Exists(result.SessionDirectory);
@@ -881,6 +969,7 @@ public partial class MainWindow : Window
 
     private void RefreshLibrary(string? preferredDirectory = null)
     {
+        if (_deletingMeetingDirectory is not null) return;
         var selectedDirectory = preferredDirectory ?? SelectedLibraryMeeting()?.DirectoryPath;
         var meetings = _library.GetMeetings();
         LibraryList.ItemsSource = meetings;
@@ -899,6 +988,8 @@ public partial class MainWindow : Window
         _renderingLibrarySelection = true;
         try
         {
+        LibraryCapturePanel.SetSession(item?.DirectoryPath, readOnly: true);
+        LibraryCapturePanel.RefreshEntries();
         if (item is null)
         {
             LibraryTitleText.Text = "No meetings found";
@@ -907,6 +998,7 @@ public partial class MainWindow : Window
             LibraryTranscriptBox.Text = "No meeting selected.";
             LibraryTranscriptVersionCombo.ItemsSource = null;
             SetLibraryButtons(false, false, false, false, false, false);
+            UpdateLibrarySelectionState(null);
             return;
         }
 
@@ -925,13 +1017,17 @@ public partial class MainWindow : Window
 
     private void UpdateLibrarySelectionState(MeetingLibraryItem? item)
     {
+        var blockedReason = DeletionBlockedReason(item);
+        LibraryDeleteButton.IsEnabled = blockedReason is null;
+        LibraryDeleteButton.ToolTip = blockedReason ?? "Move this recording and its saved files to the Recycle Bin";
+        LibraryContinueNotesButton.IsEnabled = _deletingMeetingDirectory is null && item is not null && !_recorder.IsRecording && !_isRecorderBusy && !IsMeetingJobActive(item.DirectoryPath);
         if (item is null)
         {
             SetLibraryButtons(false, false, false, false, false, false);
             return;
         }
 
-        var meetingIsBusy = IsMeetingJobActive(item.DirectoryPath);
+        var meetingIsBusy = _deletingMeetingDirectory is not null || IsMeetingJobActive(item.DirectoryPath);
         var selectedTranscript = SelectedLibraryTranscriptVersion();
         RenderLibraryDetails(item);
         SetLibraryButtons(
@@ -990,12 +1086,16 @@ public partial class MainWindow : Window
         }
 
         _lastResult = result;
+        RecordCapturePanel.MoveSession(originalDirectory, result.SessionDirectory);
+        LibraryCapturePanel.MoveSession(originalDirectory, result.SessionDirectory);
         RenderResult(result);
         return true;
     }
 
     private void RefreshLibraryAfterJob(string originalDirectory, string completedDirectory)
     {
+        RecordCapturePanel.MoveSession(originalDirectory, completedDirectory);
+        LibraryCapturePanel.MoveSession(originalDirectory, completedDirectory);
         var selectedDirectory = SelectedLibraryMeeting()?.DirectoryPath;
         var preferredDirectory = string.IsNullOrWhiteSpace(selectedDirectory) || SamePath(selectedDirectory, originalDirectory)
             ? completedDirectory
@@ -1110,6 +1210,55 @@ public partial class MainWindow : Window
             _recordingResources.EndRecording();
             base.OnClosed(e);
         }
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_deletingMeetingDirectory is not null || ScreenCaptureService.IsSelecting || !FlushCaptureDraft()) e.Cancel = true;
+        base.OnClosing(e);
+    }
+
+    private bool FlushCaptureDraft()
+    {
+        try { RecordCapturePanel.Flush(); return true; }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Your note could not be saved. Your text is still in the notes box.\n\n{ex.Message}",
+                "Note not saved", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
+    }
+
+    private void LibraryContinueNotesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedLibraryMeeting() is not { } item || _recorder.IsRecording || !FlushCaptureDraft()) return;
+        try
+        {
+            _lastResult = RecordingResultFromLibraryItem(item, requireRecording: false);
+            RenderResult(_lastResult);
+            MinutesBox.Text = ReadTextPreview(item.MinutesPath, "No minutes saved.");
+            TranscriptBox.Text = ReadTextPreview(item.TranscriptPath, "Create a transcript to find notes in it.");
+            MainTabs.SelectedIndex = 0;
+            RecordReviewTabs.SelectedIndex = 0;
+            UpdateUiState();
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Unable to open meeting notes"); }
+    }
+
+    private void FindCaptureInTranscript(TextBox box, TabControl tabs, double seconds)
+    {
+        var position = SessionCaptureStore.FindTranscriptPosition(box.Text, seconds);
+        if (position < 0)
+        {
+            MessageBox.Show(this, "Create or select a timestamped transcript for this meeting first.",
+                "Transcript not available", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        tabs.SelectedIndex = 2;
+        box.Focus();
+        var end = box.Text.IndexOf('\n', position);
+        box.Select(position, (end < 0 ? box.Text.Length : end) - position);
+        box.ScrollToLine(box.GetLineIndexFromCharacterIndex(position));
     }
 
     private sealed class MeetingJob(string operation, string status)

@@ -211,6 +211,29 @@ public sealed class MossTranscriptionService : IDisposable
             WindowStyle = ProcessWindowStyle.Hidden
         };
         startInfo.ArgumentList.Add(workerPath);
+        // The Windows venv launcher can put Python in a separate job before
+        // ADsum can contain it. Start CPython with the same venv identity.
+        if (Setting("ADSUM_LOCAL_SPEECH_PYTHON", "ADSUM_MOSS_PYTHON") is null)
+        {
+            var configPath = Path.Combine(Path.GetDirectoryName(pythonPath)!, "..", "pyvenv.cfg");
+            if (File.Exists(configPath))
+            {
+                foreach (var line in File.ReadLines(configPath))
+                {
+                    var setting = line.Split('=', 2, StringSplitOptions.TrimEntries);
+                    if (setting.Length != 2 || !setting[0].Equals("home", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var interpreter = Path.Combine(setting[1], "python.exe");
+                    if (Path.IsPathFullyQualified(interpreter) && File.Exists(interpreter))
+                    {
+                        startInfo.FileName = interpreter;
+                        startInfo.Environment["__PYVENV_LAUNCHER__"] = pythonPath;
+                    }
+                    break;
+                }
+            }
+        }
         startInfo.Environment["PYTHONUTF8"] = "1";
         startInfo.Environment["PYTHONUNBUFFERED"] = "1";
 
@@ -247,13 +270,14 @@ public sealed class MossTranscriptionService : IDisposable
         }
         catch
         {
+            TryKillProcessTree(process);
             try
             {
                 job.Terminate();
             }
             catch
             {
-                TryKillProcessTree(process);
+                // Preserve the assignment error. Disposal also closes the job.
             }
             await WaitForProcessExitAsync(process).ConfigureAwait(false);
             throw;

@@ -1,0 +1,50 @@
+<Window x:Class="ADsum.Desktop.DeleteRecordingDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Delete recording" Width="680" Height="710" MinWidth="560" MinHeight="560"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{StaticResource PanelBrush}" FontFamily="Segoe UI" FontSize="14">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,18">
+            <TextBlock Text="Delete recording" FontSize="24" FontWeight="Bold" />
+            <TextBlock x:Name="MeetingText" TextWrapping="Wrap" Margin="0,8,0,0" />
+        </StackPanel>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <RadioButton x:Name="ChoosePartsRadio" Content="Choose what to delete" IsChecked="True"
+                             FontWeight="SemiBold" Margin="0,0,0,12" Checked="Selection_Changed" />
+                <StackPanel x:Name="PartsPanel" Margin="24,0,0,16">
+                    <CheckBox x:Name="AudioCheck" Content="Audio (original recording and compressed MP3)" IsChecked="True" Margin="0,0,0,10" Checked="Selection_Changed" Unchecked="Selection_Changed" />
+                    <CheckBox x:Name="TranscriptsCheck" Content="Transcripts (all saved versions)" Margin="0,0,0,10" Checked="Selection_Changed" Unchecked="Selection_Changed" />
+                    <CheckBox x:Name="MinutesCheck" Content="Generated meeting minutes" Margin="0,0,0,10" Checked="Selection_Changed" Unchecked="Selection_Changed" />
+                    <CheckBox x:Name="PersonalNotesCheck" Content="Personal notes, drafts, and screenshots" Margin="0,0,0,14" Checked="Selection_Changed" Unchecked="Selection_Changed" />
+                    <CheckBox x:Name="CopiesCheck" Content="Also delete matching copies in Documents and OneDrive"
+                              Checked="Selection_Changed" Unchecked="Selection_Changed" />
+                </StackPanel>
+                <RadioButton x:Name="EverythingRadio" Content="Delete everything, including exported copies"
+                             FontWeight="SemiBold" Margin="0,0,0,8" Checked="Selection_Changed" />
+                <TextBlock Text="Removes this meeting's entire ADsum folder and matching meeting folders in Documents and OneDrive."
+                           TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="24,0,0,16" />
+                <Border Background="{StaticResource AppBackgroundBrush}" CornerRadius="6" Padding="12">
+                    <StackPanel>
+                        <TextBlock x:Name="PreviewText" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBox x:Name="PathsText" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0"
+                                 Background="Transparent" FontSize="12" MaxHeight="140" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0" />
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="Selected files go to the Windows Recycle Bin. Deleting OneDrive copies also removes them from OneDrive when it syncs. Copies outside the folders listed above are kept."
+                           TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,14,0,0" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button Content="Cancel" IsCancel="True" IsDefault="True" MinWidth="100" Margin="0,0,10,0" />
+            <Button x:Name="ConfirmButton" Content="Move to Recycle Bin" Style="{StaticResource DangerButton}"
+                    Click="ConfirmButton_Click" IsEnabled="False" />
+        </StackPanel>
+    </Grid>
+</Window>

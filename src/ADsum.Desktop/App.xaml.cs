@@ -85,7 +85,7 @@ public partial class App : Application
     private static async Task ReportExclusiveInstanceConflictAsync(string[] args)
     {
         const string error =
-            "Another ADsum v3.2.1 process is already using recording or transcription. " +
+            "Another ADsum process is already using recording or transcription. " +
             "Use that window, or wait for its offline transcription to finish.";
 
         if (HasArgument(args, "--transcribe-meeting") ||
@@ -126,7 +126,7 @@ public partial class App : Application
 
         MessageBox.Show(
             error,
-            "ADsum v3.2.1 is already running",
+            "ADsum is already running",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
         Current.Shutdown(2);
@@ -225,6 +225,23 @@ public partial class App : Application
 
             var settings = new SettingsStore();
             var model = TranscriptionModelCatalog.Resolve(ArgValue(args, "--model") ?? settings.SelectedTranscriptionModel.Id);
+            IProgress<string>? progress = null;
+            if (model.RequiresOpenAiKey && !string.IsNullOrWhiteSpace(diagnosticsPath))
+            {
+                EnsureParentDirectory(diagnosticsPath);
+                await File.WriteAllTextAsync(diagnosticsPath, "");
+                progress = new Progress<string>(message =>
+                {
+                    // Diagnostic progress must never interrupt transcription.
+                    try
+                    {
+                        File.AppendAllText(diagnosticsPath,
+                            JsonSerializer.Serialize(new { time = DateTimeOffset.Now, message }) + Environment.NewLine);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                });
+            }
             using var transcription = new TranscriptionRouter(
                 allowExternalJobFallback: true);
             var run = await transcription.TranscribeAsync(
@@ -232,6 +249,7 @@ public partial class App : Application
                 model,
                 settings.GeneralTerms,
                 settings.OpenAiKey,
+                progress,
                 diagnosticsPath: diagnosticsPath);
             var transcript = run.Text;
 

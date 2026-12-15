@@ -48,7 +48,11 @@ public sealed partial class MeetingLibraryService
             FindCompressedRecordingPath(directory),
             transcriptVersions.FirstOrDefault()?.Path,
             FindNotesPath(directory, topic),
-            transcriptVersions);
+            transcriptVersions)
+        {
+            PersonalCaptureCount = Directory.EnumerateFiles(directory, "personal-note-*.md").Count(),
+            HasPersonalDraft = File.Exists(Path.Combine(directory, SessionCaptureStore.DraftFileName))
+        };
     }
 
     private static TimeSpan? ReadRecordingDuration(string? recordingPath)

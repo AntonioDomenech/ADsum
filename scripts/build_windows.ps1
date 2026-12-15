@@ -4,7 +4,7 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$Version = "3.2.1"
+$Version = "4.1.0"
 $Root = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
 $ProjectPath = Join-Path $Root "src\ADsum.Desktop\ADsum.Desktop.csproj"
 $PyprojectPath = Join-Path $Root "pyproject.toml"
@@ -14,6 +14,9 @@ $LocalSpeechWorkerPath = Join-Path $MossSourceDirectory "local_speech_worker.py"
 $MossRequirementsPath = Join-Path $MossSourceDirectory "requirements.txt"
 $V3GuidePath = Join-Path $Root "docs\v3-local-moss.md"
 $V32GuidePath = Join-Path $Root "docs\v3.2-transcription-models.md"
+$V4GuidePath = Join-Path $Root "docs\v4-notes-and-screenshots.md"
+$SyncScriptPath = Join-Path $Root "scripts\Sync-Transcripts.ps1"
+$SyncGuidePath = Join-Path $Root "docs\transcript-sync.md"
 $DistDirectory = Join-Path $Root "dist"
 $PublishDirectory = Join-Path $DistDirectory (".publish-" + [guid]::NewGuid().ToString("N"))
 $ArtifactName = "ADsum-v$Version-windows-x64.zip"
@@ -25,7 +28,7 @@ if (Test-Path -LiteralPath "C:\Program Files\dotnet\dotnet.exe") {
     $Dotnet = "C:\Program Files\dotnet\dotnet.exe"
 }
 
-foreach ($requiredPath in @($ProjectPath, $PyprojectPath, $SetupScriptPath, $LocalSpeechWorkerPath, $MossRequirementsPath, $V3GuidePath, $V32GuidePath)) {
+foreach ($requiredPath in @($ProjectPath, $PyprojectPath, $SetupScriptPath, $LocalSpeechWorkerPath, $MossRequirementsPath, $V3GuidePath, $V32GuidePath, $V4GuidePath, $SyncScriptPath, $SyncGuidePath)) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {
         throw "Required release input is missing: $requiredPath"
     }
@@ -84,7 +87,11 @@ try {
     Copy-Item -LiteralPath $SetupScriptPath -Destination (Join-Path $PublishDirectory "setup_moss_runtime.ps1") -Force
     Copy-Item -LiteralPath $V3GuidePath -Destination (Join-Path $PublishDirectory "v3-local-moss.md") -Force
     Copy-Item -LiteralPath $V32GuidePath -Destination (Join-Path $PublishDirectory "v3.2-transcription-models.md") -Force
-    Copy-Item -LiteralPath (Join-Path $Root "README.md") -Destination (Join-Path $PublishDirectory "README.md") -Force
+    Copy-Item -LiteralPath $V4GuidePath -Destination (Join-Path $PublishDirectory "v4-notes-and-screenshots.md") -Force
+    Copy-Item -LiteralPath $SyncScriptPath -Destination (Join-Path $PublishDirectory "Sync-Transcripts.ps1") -Force
+    Copy-Item -LiteralPath $SyncGuidePath -Destination (Join-Path $PublishDirectory "transcript-sync.md") -Force
+    $Readme = [IO.File]::ReadAllText((Join-Path $Root "README.md"))
+    [IO.File]::WriteAllText((Join-Path $PublishDirectory "README.md"), $Readme.Replace("](docs/", "]("), [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $PublishDirectory "LICENSE") -Force
 
     $ForbiddenModelFiles = Get-ChildItem -LiteralPath $PublishDirectory -Recurse -File | Where-Object {
@@ -123,6 +130,9 @@ try {
             "setup_moss_runtime.ps1",
             "v3-local-moss.md",
             "v3.2-transcription-models.md",
+            "v4-notes-and-screenshots.md",
+            "Sync-Transcripts.ps1",
+            "transcript-sync.md",
             "README.md",
             "LICENSE"
         )
@@ -131,6 +141,10 @@ try {
             throw "Release ZIP is missing required entries: $($MissingEntries -join ', ')"
         }
 
+        $Unexpected = @($EntryNames | Where-Object { $_ -notin $RequiredEntries -and $_ -ne "Moss/" })
+        if ($Unexpected -or ($EntryNames | Group-Object | Where-Object Count -gt 1)) {
+            throw "Unexpected or duplicate files in the release ZIP: $($Unexpected -join ', ')"
+        }
         $ForbiddenEntries = @($EntryNames | Where-Object {
             $_ -match "\.(safetensors|bin|pt|pth|ckpt|gguf)$" -or
             $_ -match "(^|/)__pycache__/" -or
@@ -154,6 +168,11 @@ try {
 }
 finally {
     if (Test-Path -LiteralPath $PublishDirectory) {
-        Remove-Item -LiteralPath $PublishDirectory -Recurse -Force
+        $ResolvedPublish = (Resolve-Path -LiteralPath $PublishDirectory).Path
+        $ResolvedDist = (Resolve-Path -LiteralPath $DistDirectory).Path.TrimEnd('\') + '\'
+        if (-not $ResolvedPublish.StartsWith($ResolvedDist, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to clean a publish folder outside dist: $ResolvedPublish"
+        }
+        Remove-Item -LiteralPath $ResolvedPublish -Recurse -Force
     }
 }

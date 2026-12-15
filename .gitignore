@@ -35,3 +35,24 @@ pip-log.txt
 celerybeat-schedule
 # Installer logs
 pip-delete-this-directory.txt
+# Local meeting files, credentials and model downloads
+settings.json
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.webm
+*.pfx
+*.pem
+*.key
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.gguf
+MossRuntime/
+personal-note-*
+personal-notes.md
+screenshot-*.png
+transcription*.md
+meeting-minutes.md

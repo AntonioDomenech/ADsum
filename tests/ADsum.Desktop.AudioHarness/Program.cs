@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using ADsum.Desktop.Services;
 using NAudio.Wave;
 
@@ -17,6 +18,27 @@ Directory.CreateDirectory(root);
 
 try
 {
+    if (args.Length == 1 && args[0].Equals("--deletion-ui", StringComparison.OrdinalIgnoreCase))
+    {
+        DeletionChecks.RunDialogChecks(root);
+        return;
+    }
+    if (args.Length == 1 && args[0].Equals("--deletion", StringComparison.OrdinalIgnoreCase))
+    {
+        DeletionChecks.Run(root);
+        return;
+    }
+    if (args.Length == 1 && args[0].Equals("--recycle-bin", StringComparison.OrdinalIgnoreCase))
+    {
+        DeletionChecks.RunRecycleBinCheck(root);
+        return;
+    }
+    if (args.Length == 1 && args[0].Equals("--openai", StringComparison.OrdinalIgnoreCase))
+    {
+        await OpenAiTranscriptionChecks.RunAsync(root);
+        return;
+    }
+
     if (args.Length == 2 && args[0].Equals("--memory-minutes", StringComparison.OrdinalIgnoreCase))
     {
         RunMemoryCheck(root, int.Parse(args[1]));
@@ -27,6 +49,9 @@ try
     RunLibraryDurationChecks(root);
     RunCompressionAndTranscriptVersionChecks(root);
     RunDiarizedAlignmentChecks();
+    await OpenAiTranscriptionChecks.RunAsync(root);
+    CaptureChecks.Run(root);
+    DeletionChecks.Run(root);
 }
 
 finally
@@ -85,7 +110,7 @@ void RunCompressionAndTranscriptVersionChecks(string directory)
         Environment.SetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE", "1");
         using var localService = new MossTranscriptionService(allowExternalJobFallback: false);
         var mockTranscript = localService
-            .TranscribeAsync(compressedPath, generalTerms: ["CERTANIA"])
+            .TranscribeAsync(compressedPath, generalTerms: ["NORTHWIND"])
             .GetAwaiter()
             .GetResult();
         Assert(mockTranscript.Contains("Speaker A", StringComparison.Ordinal),
@@ -117,7 +142,7 @@ void RunCompressionAndTranscriptVersionChecks(string directory)
         "Speaker A: local text",
         local,
         compressedPath,
-        ["CERTANIA"],
+        ["NORTHWIND"],
         generatedTopic: null);
     var localPath = localSaved.TranscriptPath!;
     var cloudSaved = MeetingArtifactStore.SaveTranscript(
@@ -125,7 +150,7 @@ void RunCompressionAndTranscriptVersionChecks(string directory)
         "Cloud text",
         cloud,
         compressedPath,
-        ["CERTANIA"],
+        ["NORTHWIND"],
         generatedTopic: null);
     Assert(File.Exists(localPath), "a second model removed the first model transcript");
     Assert(File.Exists(cloudSaved.TranscriptPath), "the second model transcript was not saved");
@@ -142,7 +167,7 @@ void RunCompressionAndTranscriptVersionChecks(string directory)
         "library did not identify the GPT Transcribe transcript");
     Assert(meeting.TranscriptVersions.Any(version => version.ModelId == TranscriptionModelCatalog.LegacyId),
         "library did not preserve the legacy transcript");
-    Assert(File.ReadAllText(cloudSaved.TranscriptPath!).Contains("General terms applied: CERTANIA"),
+    Assert(File.ReadAllText(cloudSaved.TranscriptPath!).Contains("General terms applied: NORTHWIND"),
         "transcript metadata did not record applied general terms");
 
     Console.WriteLine($"PASS compression_bytes={firstLength} local_mp3_source=true transcript_versions={meeting.TranscriptVersions.Count}");
@@ -160,31 +185,31 @@ void RunDiarizedAlignmentChecks()
             TimeSpan.Zero,
             TimeSpan.FromSeconds(4),
             "speaker_0",
-            "Welcome to Add some and Sir Tania."),
+            "Welcome to Add some and North wind."),
         new DiarizedTextSegment(
             TimeSpan.FromSeconds(4),
             TimeSpan.FromSeconds(8),
             "speaker_1",
-            "We use Luca net for finance.")
+            "We use Blue lake for finance.")
     };
     var corrected = DiarizedTranscriptAligner.Align(
-        "Welcome to ADsum and CERTANIA. We use LucaNet for finance.",
+        "Welcome to ADsum and NORTHWIND. We use BlueLake for finance.",
         speakerSegments);
     Assert(corrected.UsedAccurateText, "the normal two-pass transcript did not use GPT Transcribe wording");
     Assert(corrected.Segments.Count == 2, "alignment changed the number of speaker segments");
     Assert(corrected.Segments[0].Speaker == "speaker_0" && corrected.Segments[1].Speaker == "speaker_1",
         "alignment changed speaker identities");
     Assert(corrected.Segments[0].Text.Contains("ADsum", StringComparison.Ordinal) &&
-           corrected.Segments[0].Text.Contains("CERTANIA", StringComparison.Ordinal),
+           corrected.Segments[0].Text.Contains("NORTHWIND", StringComparison.Ordinal),
         "term corrections did not remain with the first speaker");
-    Assert(corrected.Segments[1].Text.Contains("LucaNet", StringComparison.Ordinal),
+    Assert(corrected.Segments[1].Text.Contains("BlueLake", StringComparison.Ordinal),
         "term correction did not remain with the second speaker");
     Assert(corrected.Segments[0].Start == TimeSpan.Zero &&
            corrected.Segments[1].End == TimeSpan.FromSeconds(8),
         "alignment changed speaker timestamps");
 
     var changedWordCount = DiarizedTranscriptAligner.Align(
-        "Today we carefully review CERTANIA finance dashboard. Tomorrow publish the LucaNet report.",
+        "Today we carefully review NORTHWIND finance dashboard. Tomorrow publish the BlueLake report.",
         new[]
         {
             new DiarizedTextSegment(
@@ -201,7 +226,7 @@ void RunDiarizedAlignmentChecks()
     Assert(changedWordCount.UsedAccurateText, "insertions and deletions made a safe alignment fail");
     Assert(changedWordCount.Segments[0].Text.Contains("carefully", StringComparison.Ordinal),
         "an inserted first-speaker word was lost");
-    Assert(changedWordCount.Segments[1].Text.Contains("LucaNet", StringComparison.Ordinal),
+    Assert(changedWordCount.Segments[1].Text.Contains("BlueLake", StringComparison.Ordinal),
         "an inserted second-speaker term crossed the speaker boundary");
 
     var unsafeAlignment = DiarizedTranscriptAligner.Align(

@@ -12,8 +12,15 @@ public sealed class OpenAiTranscriptionService
 {
     private const long MaxUploadBytes = 24L * 1024 * 1024;
     private const int ChunkMinutes = 20;
+    private const int MaxRequestAttempts = 3;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(30);
     private static readonly HttpClient Client = new() { Timeout = RequestTimeout };
+    private readonly HttpClient _client;
+
+    public OpenAiTranscriptionService(HttpClient? client = null)
+    {
+        _client = client ?? Client;
+    }
 
     public Task<string> TranscribeAsync(
         string audioPath,
@@ -106,7 +113,7 @@ public sealed class OpenAiTranscriptionService
         }
     }
 
-    private static async Task<string> TranscribeDiarizedChunksAsync(
+    private async Task<string> TranscribeDiarizedChunksAsync(
         IReadOnlyList<UploadChunk> chunks,
         string apiKey,
         TranscriptionModelOption model,
@@ -130,6 +137,15 @@ public sealed class OpenAiTranscriptionService
                     progress,
                     cancellationToken)
                 .ConfigureAwait(false);
+            if (result.Segments.Count == 0)
+            {
+                // An empty part is valid when neither pass detected speech. Keep
+                // its position in the recording, but continue with the next part.
+                var notice = $"No speech detected from {FormatTimestamp(chunk.Offset)} to {FormatTimestamp(chunk.Offset + chunk.Duration)}.";
+                progress?.Report($"Part {chunk.Index}: {notice} Continuing with the recording");
+                notices.Add(notice);
+                continue;
+            }
             segments.AddRange(result.Segments.Select(segment =>
                 segment with { Speaker = $"{chunk.Index}:{segment.Speaker}" }));
             if (!string.IsNullOrWhiteSpace(result.Text))
@@ -151,7 +167,7 @@ public sealed class OpenAiTranscriptionService
             wasChunked: true);
     }
 
-    private static async Task<TranscriptionResponse> TranscribeSelectedSingleFileAsync(
+    private async Task<TranscriptionResponse> TranscribeSelectedSingleFileAsync(
         string audioPath,
         string apiKey,
         TranscriptionModelOption selectedModel,
@@ -168,6 +184,7 @@ public sealed class OpenAiTranscriptionService
                     selectedModel,
                     generalTerms,
                     offset,
+                    progress,
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -181,6 +198,7 @@ public sealed class OpenAiTranscriptionService
             wordingModel,
             generalTerms,
             offset,
+            progress,
             cancellationToken);
         var speakerTask = TranscribeSingleFileAsync(
             audioPath,
@@ -188,11 +206,19 @@ public sealed class OpenAiTranscriptionService
             speakerModel,
             Array.Empty<string>(),
             offset,
+            progress,
             cancellationToken);
         await Task.WhenAll(wordingTask, speakerTask).ConfigureAwait(false);
 
         var wording = await wordingTask.ConfigureAwait(false);
         var speakerTranscript = await speakerTask.ConfigureAwait(false);
+        if (speakerTranscript.Segments.Count == 0 &&
+            string.IsNullOrWhiteSpace(speakerTranscript.Text) &&
+            string.IsNullOrWhiteSpace(wording.Text))
+        {
+            return new TranscriptionResponse([], "", null);
+        }
+
         var alignment = DiarizedTranscriptAligner.Align(wording.Text, speakerTranscript.Segments);
         var notice = alignment.UsedProportionalFallback
             ? $"GPT Transcribe remained the authoritative wording. {alignment.Reason}"
@@ -200,7 +226,36 @@ public sealed class OpenAiTranscriptionService
         return new TranscriptionResponse(alignment.Segments, wording.Text, notice);
     }
 
-    private static async Task<TranscriptionResponse> TranscribeSingleFileAsync(
+    private async Task<TranscriptionResponse> TranscribeSingleFileAsync(
+        string audioPath,
+        string apiKey,
+        TranscriptionModelOption model,
+        IReadOnlyList<string> generalTerms,
+        TimeSpan offset,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                var result = await SendSingleFileAsync(
+                        audioPath, apiKey, model, generalTerms, offset, cancellationToken)
+                    .ConfigureAwait(false);
+                progress?.Report($"Finished {model.DisplayName} for audio starting at {FormatTimestamp(offset)}");
+                return result;
+            }
+            catch (HttpRequestException) when (attempt < MaxRequestAttempts && !cancellationToken.IsCancellationRequested)
+            {
+                // Recreate the request and upload stream for only the failed
+                // pass. The other parallel pass keeps its completed result.
+                progress?.Report($"Connection interrupted during {model.DisplayName}; retrying ({attempt}/{MaxRequestAttempts - 1})");
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<TranscriptionResponse> SendSingleFileAsync(
         string audioPath,
         string apiKey,
         TranscriptionModelOption model,
@@ -235,7 +290,7 @@ public sealed class OpenAiTranscriptionService
         content.Add(fileContent, "file", Path.GetFileName(audioPath));
         request.Content = content;
 
-        using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -283,6 +338,12 @@ public sealed class OpenAiTranscriptionService
             }
         }
 
+        if (segments.Count == 0 && !string.IsNullOrWhiteSpace(text))
+        {
+            throw new InvalidDataException(
+                "OpenAI returned transcript text without speaker segments. ADsum did not save an un-diarized result.");
+        }
+
         return new TranscriptionResponse(segments, text, null);
     }
 
@@ -292,7 +353,8 @@ public sealed class OpenAiTranscriptionService
         {
             if (string.IsNullOrWhiteSpace(transcript.Text))
             {
-                return "";
+                throw new InvalidDataException(
+                    "No speech was detected in this recording. Check that the recording contains audible voices and that the correct microphone and system audio devices were selected.");
             }
 
             throw new InvalidDataException(
@@ -383,7 +445,9 @@ public sealed class OpenAiTranscriptionService
 
             var offsetSeconds = (double)totalSamples /
                 Math.Max(1, reader.WaveFormat.SampleRate * reader.WaveFormat.Channels);
-            chunks.Add(new UploadChunk(index, mp3Path, TimeSpan.FromSeconds(offsetSeconds)));
+            var durationSeconds = (double)writtenSamples /
+                Math.Max(1, reader.WaveFormat.SampleRate * reader.WaveFormat.Channels);
+            chunks.Add(new UploadChunk(index, mp3Path, TimeSpan.FromSeconds(offsetSeconds), TimeSpan.FromSeconds(durationSeconds)));
             totalSamples += writtenSamples;
             index++;
         }
@@ -463,7 +527,7 @@ public sealed class OpenAiTranscriptionService
         IReadOnlyList<DiarizedTextSegment> Segments,
         string Text,
         string? Notice);
-    private sealed record UploadChunk(int Index, string Path, TimeSpan Offset);
+    private sealed record UploadChunk(int Index, string Path, TimeSpan Offset, TimeSpan Duration);
 
     private sealed class SpeakerLabeler
     {
