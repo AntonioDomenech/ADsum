@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
@@ -27,24 +28,41 @@ public sealed class MeetingRecorder : IDisposable
     private WasapiLoopbackCapture? _systemCapture;
     private WaveFileWriter? _microphoneWriter;
     private WaveFileWriter? _systemWriter;
-    private DateTimeOffset _startedAt;
+    private readonly Stopwatch _clock = new();
+    private LiveAudioFeed? _liveAudio;
     private DateTime _startedLocalTime;
     private string _sessionName = "";
     private string _sessionDirectory = "";
     private long _microphoneTimelineBytes;
     private long _systemTimelineBytes;
+    private volatile bool _microphoneLost;
+    private volatile bool _systemLost;
 
     public bool IsRecording { get; private set; }
 
-    public float MicrophoneLevel { get; private set; }
+    private readonly LevelMeter _microphoneLevel = new();
+    private readonly LevelMeter _systemLevel = new();
 
-    public float SystemLevel { get; private set; }
+    public float MicrophoneLevel => _microphoneLevel.Value;
 
-    public TimeSpan Elapsed => IsRecording ? DateTimeOffset.Now - _startedAt : TimeSpan.Zero;
+    public float SystemLevel => _systemLevel.Value;
+
+    public TimeSpan Elapsed => _clock.Elapsed;
 
     public RecordingResult? LastResult { get; private set; }
 
-    public void Start(string name, string microphoneId, string outputId)
+    internal string? CaptureWarning => (_microphoneLost, _systemLost) switch
+    {
+        (true, true) => "Both devices stopped. Stop the recording and reconnect them.",
+        (true, false) => "Microphone disconnected. System audio is still recording.",
+        (false, true) => "System audio disconnected. Microphone is still recording.",
+        _ => null
+    };
+
+    public void Start(string name, string microphoneId, string outputId) =>
+        Start(name, microphoneId, outputId, null);
+
+    internal void Start(string name, string microphoneId, string outputId, LiveAudioFeed? liveAudio)
     {
         if (IsRecording)
         {
@@ -56,37 +74,33 @@ public sealed class MeetingRecorder : IDisposable
         _sessionDirectory = CreateSessionDirectory(_sessionName, _startedLocalTime);
         Directory.CreateDirectory(_sessionDirectory);
 
-        var microphone = _devices.GetMicrophone(microphoneId);
-        var output = _devices.GetRenderDevice(outputId);
-        var microphonePath = Path.Combine(_sessionDirectory, "microphone.wav");
-        var systemPath = Path.Combine(_sessionDirectory, "system.wav");
-
-        _microphoneCapture = new WasapiCapture(microphone);
-        _systemCapture = new WasapiLoopbackCapture(output);
-        _microphoneWriter = new WaveFileWriter(microphonePath, _microphoneCapture.WaveFormat);
-        _systemWriter = new WaveFileWriter(systemPath, _systemCapture.WaveFormat);
-
-        _microphoneCapture.DataAvailable += MicrophoneDataAvailable;
-        _systemCapture.DataAvailable += SystemDataAvailable;
-        _microphoneCapture.RecordingStopped += CaptureStopped;
-        _systemCapture.RecordingStopped += CaptureStopped;
-
-        _startedAt = DateTimeOffset.Now;
-        _microphoneTimelineBytes = 0;
-        _systemTimelineBytes = 0;
-        MicrophoneLevel = 0;
-        SystemLevel = 0;
-        IsRecording = true;
-
+        _liveAudio = liveAudio;
         try
         {
+            _microphoneCapture = new WasapiCapture(_devices.GetMicrophone(microphoneId));
+            _systemCapture = new WasapiLoopbackCapture(_devices.GetRenderDevice(outputId));
+            _microphoneWriter = new WaveFileWriter(Path.Combine(_sessionDirectory, "microphone.wav"), _microphoneCapture.WaveFormat);
+            _systemWriter = new WaveFileWriter(Path.Combine(_sessionDirectory, "system.wav"), _systemCapture.WaveFormat);
+            _microphoneCapture.DataAvailable += MicrophoneDataAvailable;
+            _systemCapture.DataAvailable += SystemDataAvailable;
+            _microphoneCapture.RecordingStopped += CaptureStopped;
+            _systemCapture.RecordingStopped += CaptureStopped;
+
+            _microphoneTimelineBytes = 0;
+            _systemTimelineBytes = 0;
+            _microphoneLost = _systemLost = false;
+            _microphoneLevel.Update(0);
+            _systemLevel.Update(0);
+            _clock.Restart();
+            _liveAudio?.Start();
+            IsRecording = true;
             _microphoneCapture.StartRecording();
             _systemCapture.StartRecording();
         }
         catch
         {
-            StopCaptureObjects();
             IsRecording = false;
+            StopCaptureObjects();
             throw;
         }
     }
@@ -98,20 +112,24 @@ public sealed class MeetingRecorder : IDisposable
             throw new InvalidOperationException("No recording is active.");
         }
 
-        var duration = DateTimeOffset.Now - _startedAt;
+        var duration = _clock.Elapsed;
         IsRecording = false;
         StopCaptureObjects();
 
         var microphonePath = ExistingPath(Path.Combine(_sessionDirectory, "microphone.wav"));
         var systemPath = ExistingPath(Path.Combine(_sessionDirectory, "system.wav"));
         var mixedPath = Path.Combine(_sessionDirectory, "recording.wav");
-        MixWaveFiles(
+        var metrics = new Dictionary<string, TrackMetrics>();
+        var mixedMetrics = MixWaveFiles(
             new[] { microphonePath, systemPath }.Where(path => path is not null).Cast<string>().ToArray(),
-            mixedPath);
-        var finalMixedPath = ExistingPath(mixedPath);
-        var microphoneMetrics = MeasureWaveFile(microphonePath);
-        var systemMetrics = MeasureWaveFile(systemPath);
-        var mixedMetrics = MeasureWaveFile(finalMixedPath);
+            mixedPath, metrics);
+        if (mixedMetrics is null || ExistingPath(mixedPath) is null)
+        {
+            throw new InvalidOperationException(
+                $"No audio samples were recorded. Check your devices and try again. Channel files are in {_sessionDirectory}.");
+        }
+        TrackMetrics Channel(string? path) => path is not null && metrics.TryGetValue(path, out var value)
+            ? value : new TrackMetrics(path, TimeSpan.Zero, 0, 0);
         TryDeleteFile(microphonePath);
         TryDeleteFile(systemPath);
 
@@ -122,15 +140,15 @@ public sealed class MeetingRecorder : IDisposable
             duration,
             null,
             null,
-            finalMixedPath,
+            mixedPath,
             null,
             null,
-            microphoneMetrics,
-            systemMetrics,
+            Channel(microphonePath),
+            Channel(systemPath),
             mixedMetrics);
 
-        MicrophoneLevel = 0;
-        SystemLevel = 0;
+        _microphoneLevel.Update(0);
+        _systemLevel.Update(0);
         return LastResult;
     }
 
@@ -171,40 +189,54 @@ public sealed class MeetingRecorder : IDisposable
 
     private void MicrophoneDataAvailable(object? sender, WaveInEventArgs e)
     {
-        MicrophoneLevel = CalculateRms(e.Buffer, e.BytesRecorded, _microphoneCapture?.WaveFormat);
         lock (_micLock)
         {
-            if (_microphoneWriter is not null && _microphoneCapture?.WaveFormat is not null)
-            {
-                WriteTimelineAligned(_microphoneWriter, _microphoneCapture.WaveFormat, e.Buffer, e.BytesRecorded, ref _microphoneTimelineBytes);
-            }
-            _microphoneWriter?.Flush();
+            if (sender != _microphoneCapture || _microphoneWriter is not { } writer) return;
+            _microphoneLevel.Update(CalculateRms(e.Buffer, e.BytesRecorded, writer.WaveFormat));
+            WriteTimelineAligned(writer, writer.WaveFormat, e.Buffer, e.BytesRecorded, ref _microphoneTimelineBytes);
         }
     }
 
     private void SystemDataAvailable(object? sender, WaveInEventArgs e)
     {
-        SystemLevel = CalculateRms(e.Buffer, e.BytesRecorded, _systemCapture?.WaveFormat);
         lock (_systemLock)
         {
-            if (_systemWriter is not null && _systemCapture?.WaveFormat is not null)
-            {
-                WriteTimelineAligned(_systemWriter, _systemCapture.WaveFormat, e.Buffer, e.BytesRecorded, ref _systemTimelineBytes);
-            }
-            _systemWriter?.Flush();
+            if (sender != _systemCapture || _systemWriter is not { } writer) return;
+            _systemLevel.Update(CalculateRms(e.Buffer, e.BytesRecorded, writer.WaveFormat));
+            WriteTimelineAligned(writer, writer.WaveFormat, e.Buffer, e.BytesRecorded, ref _systemTimelineBytes);
         }
     }
 
-    private static void CaptureStopped(object? sender, StoppedEventArgs e)
+    private void CaptureStopped(object? sender, StoppedEventArgs e)
     {
-        if (e.Exception is not null)
+        if (sender == _microphoneCapture)
         {
-            Console.Error.WriteLine(e.Exception);
+            _microphoneLevel.Update(0);
+            _microphoneLost = true;
+        }
+        if (sender == _systemCapture)
+        {
+            _systemLevel.Update(0);
+            _systemLost = true;
+        }
+        if (_microphoneLost || _systemLost)
+        {
+            _liveAudio?.MarkGap();
         }
     }
 
     private void StopCaptureObjects()
     {
+        _clock.Stop();
+        Exception? releaseError = null;
+        // A failing device or a full disk must not leave the other channel
+        // locked or prevent completion of the independent live feed.
+        void Release(IDisposable? resource)
+        {
+            try { resource?.Dispose(); }
+            catch (Exception ex) { releaseError ??= ex; }
+        }
+
         var microphoneCapture = _microphoneCapture;
         var systemCapture = _systemCapture;
         _microphoneCapture = null;
@@ -215,7 +247,7 @@ public sealed class MeetingRecorder : IDisposable
             microphoneCapture.DataAvailable -= MicrophoneDataAvailable;
             microphoneCapture.RecordingStopped -= CaptureStopped;
             SafeStop(microphoneCapture);
-            microphoneCapture.Dispose();
+            Release(microphoneCapture);
         }
 
         if (systemCapture is not null)
@@ -223,19 +255,27 @@ public sealed class MeetingRecorder : IDisposable
             systemCapture.DataAvailable -= SystemDataAvailable;
             systemCapture.RecordingStopped -= CaptureStopped;
             SafeStop(systemCapture);
-            systemCapture.Dispose();
+            Release(systemCapture);
         }
 
         lock (_micLock)
         {
-            _microphoneWriter?.Dispose();
+            Release(_microphoneWriter);
             _microphoneWriter = null;
         }
 
         lock (_systemLock)
         {
-            _systemWriter?.Dispose();
+            Release(_systemWriter);
             _systemWriter = null;
+        }
+
+        _liveAudio?.Complete();
+        _liveAudio = null;
+        if (releaseError is not null)
+        {
+            throw new IOException($"Could not finalize all audio tracks. Check the files in {_sessionDirectory}. " +
+                releaseError.Message, releaseError);
         }
     }
 
@@ -275,7 +315,7 @@ public sealed class MeetingRecorder : IDisposable
 
     private static string CreateSessionDirectory(string name, DateTime startedAt)
     {
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ADsum", "Recordings");
+        var root = AppPaths.Recordings;
         var stamp = startedAt.ToString("yyyyMMdd-HHmm");
         var slug = MeetingArtifactStore.Slugify(name);
         if (string.IsNullOrWhiteSpace(slug))
@@ -310,13 +350,26 @@ public sealed class MeetingRecorder : IDisposable
         }
     }
 
-    private static float CalculateRms(byte[] buffer, int bytesRecorded, WaveFormat? format)
+    private sealed class LevelMeter
     {
-        if (format is null || bytesRecorded <= 0)
-        {
-            return 0;
-        }
+        private long _updatedAt;
+        private volatile float _level;
 
+        // Loopback can stop producing callbacks entirely during silence.
+        // Expire the last sample instead of showing a frozen sound level.
+        internal float Value => Stopwatch.GetElapsedTime(Volatile.Read(ref _updatedAt)).TotalMilliseconds < 350
+            ? _level : 0;
+
+        internal void Update(float level)
+        {
+            _level = level;
+            Volatile.Write(ref _updatedAt, Stopwatch.GetTimestamp());
+        }
+    }
+
+    private static float CalculateRms(byte[] buffer, int bytesRecorded, WaveFormat deviceFormat)
+    {
+        var format = deviceFormat.AsStandardWaveFormat();
         double sum = 0;
         var samples = 0;
         if (format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32)
@@ -337,8 +390,19 @@ public sealed class MeetingRecorder : IDisposable
                 samples++;
             }
         }
-
-        return samples == 0 ? 0 : (float)Math.Sqrt(sum / samples);
+        else if (format.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample is 24 or 32)
+        {
+            var width = format.BitsPerSample / 8;
+            for (var offset = 0; offset + width <= bytesRecorded; offset += width)
+            {
+                var integer = width == 4 ? BitConverter.ToInt32(buffer, offset) :
+                    (buffer[offset] << 8) | (buffer[offset + 1] << 16) | (buffer[offset + 2] << 24);
+                var sample = integer / 2147483648.0;
+                sum += sample * sample;
+                samples++;
+            }
+        }
+        return samples == 0 || !double.IsFinite(sum) ? 0 : (float)Math.Sqrt(sum / samples);
     }
 
     private void WriteTimelineAligned(WaveFileWriter writer, WaveFormat format, byte[] buffer, int bytesRecorded, ref long timelineBytes)
@@ -353,6 +417,13 @@ public sealed class MeetingRecorder : IDisposable
         }
 
         writer.Write(buffer, 0, bytesRecorded);
+        _liveAudio?.Capture(buffer, bytesRecorded, format, timelineBytes);
+        // Checkpoint the WAV header once a second instead of seeking and
+        // flushing on every capture callback. Dispose writes the final header.
+        if (timelineBytes / format.AverageBytesPerSecond != (timelineBytes + bytesRecorded) / format.AverageBytesPerSecond)
+        {
+            writer.Flush();
+        }
         timelineBytes += bytesRecorded;
     }
 
@@ -360,7 +431,7 @@ public sealed class MeetingRecorder : IDisposable
     {
         var averageBytesPerSecond = Math.Max(1, format.AverageBytesPerSecond);
         var chunkDuration = TimeSpan.FromSeconds((double)bytesRecorded / averageBytesPerSecond);
-        var chunkStart = DateTimeOffset.Now - _startedAt - chunkDuration;
+        var chunkStart = _clock.Elapsed - chunkDuration;
         if (chunkStart < TimeSpan.Zero)
         {
             chunkStart = TimeSpan.Zero;
@@ -393,19 +464,25 @@ public sealed class MeetingRecorder : IDisposable
         }
     }
 
-    public static void MixWaveFiles(IReadOnlyList<string> paths, string outputPath)
+    public static void MixWaveFiles(IReadOnlyList<string> paths, string outputPath) =>
+        MixWaveFiles(paths, outputPath, null);
+
+    // Measure each original during the existing first pass and the mixed PCM
+    // as it is written. Stop used to reopen and decode all three full files.
+    internal static TrackMetrics? MixWaveFiles(IReadOnlyList<string> paths, string outputPath,
+        IDictionary<string, TrackMetrics>? measurements)
     {
         var tracks = paths
             .Where(path => File.Exists(path))
             .Select(CreateStreamingTrack)
             .Where(track => track is not null)
             .Cast<StreamingTrack>()
-            .Select(AnalyzeSpeechTrack)
+            .Select(track => AnalyzeSpeechTrack(track, measurements))
             .ToList();
 
         if (tracks.Count == 0)
         {
-            return;
+            return null;
         }
 
         var outputFullPath = Path.GetFullPath(outputPath);
@@ -422,8 +499,10 @@ public sealed class MeetingRecorder : IDisposable
         {
             var mixedSampleCount = tracks.Max(track => track.TargetSampleCount);
             var mixedPeak = WriteUnscaledFloatMix(tracks, floatMixPath, mixedSampleCount);
-            WriteFinalPcm16(floatMixPath, pendingWavePath, mixedSampleCount, mixedPeak);
+            var meter = measurements is null ? null : new SampleMeter();
+            WriteFinalPcm16(floatMixPath, pendingWavePath, mixedSampleCount, mixedPeak, meter);
             File.Move(pendingWavePath, outputFullPath, true);
+            return meter?.Result(outputPath, MixedSampleRate);
         }
         finally
         {
@@ -491,14 +570,20 @@ public sealed class MeetingRecorder : IDisposable
         return new StreamingTrack(path, sampleRate, sourceSampleCount, targetSampleCount, 1.0f);
     }
 
-    private static StreamingTrack AnalyzeSpeechTrack(StreamingTrack track)
+    private static StreamingTrack AnalyzeSpeechTrack(StreamingTrack track, IDictionary<string, TrackMetrics>? measurements)
     {
         var peak = 0f;
-        using (var samples = new ResampledSampleReader(track))
+        var meter = measurements is null ? null : new SampleMeter();
+        using (var samples = new ResampledSampleReader(track, meter))
         {
             while (samples.TryRead(out var sample))
             {
                 peak = Math.Max(peak, Math.Abs(sample));
+            }
+            if (meter is not null)
+            {
+                samples.ReadRemainingSource();
+                measurements![track.Path] = meter.Result(track.Path, track.SampleRate);
             }
         }
 
@@ -611,7 +696,8 @@ public sealed class MeetingRecorder : IDisposable
         string floatMixPath,
         string pendingWavePath,
         long sampleCount,
-        float mixedPeak)
+        float mixedPeak,
+        SampleMeter? meter)
     {
         var scale = mixedPeak > 0.98f ? 0.98f / mixedPeak : 1.0f;
         var floatBytes = new byte[StreamingMixBufferSize * sizeof(float)];
@@ -644,6 +730,7 @@ public sealed class MeetingRecorder : IDisposable
                 }
 
                 pcmSamples[index] = (short)Math.Clamp(sample * 32767, short.MinValue, short.MaxValue);
+                meter?.Add(pcmSamples[index] / 32768f);
             }
 
             writer.Write(pcmBytes, 0, samplesThisPass * sizeof(short));
@@ -658,33 +745,29 @@ public sealed class MeetingRecorder : IDisposable
             return new TrackMetrics(path, TimeSpan.Zero, 0, 0);
         }
 
-        using var track = new MonoSampleReader(path);
-        if (track.SampleRate <= 0)
+        var meter = new SampleMeter();
+        using var track = new MonoSampleReader(path, meter);
+        while (track.TryRead(out _)) { }
+        return meter.Result(path, track.SampleRate);
+    }
+
+    private sealed class SampleMeter
+    {
+        private long _count;
+        private double _sumSquares;
+        private float _peak;
+
+        public void Add(float sample)
         {
-            return new TrackMetrics(path, TimeSpan.Zero, 0, 0);
+            _peak = Math.Max(_peak, Math.Abs(sample));
+            _sumSquares += sample * sample;
+            _count++;
         }
 
-        long sampleCount = 0;
-        double sumSquares = 0;
-        var peak = 0f;
-        while (track.TryRead(out var sample))
-        {
-            peak = Math.Max(peak, Math.Abs(sample));
-            sumSquares += sample * sample;
-            sampleCount++;
-        }
-
-        if (sampleCount == 0)
-        {
-            return new TrackMetrics(path, TimeSpan.Zero, 0, 0);
-        }
-
-        var rms = (float)Math.Sqrt(sumSquares / sampleCount);
-        return new TrackMetrics(
-            path,
-            TimeSpan.FromSeconds((double)sampleCount / track.SampleRate),
-            peak,
-            rms);
+        public TrackMetrics Result(string path, int rate) => _count == 0 || rate <= 0
+            ? new TrackMetrics(path, TimeSpan.Zero, 0, 0)
+            : new TrackMetrics(path, TimeSpan.FromSeconds((double)_count / rate),
+                _peak, (float)Math.Sqrt(_sumSquares / _count));
     }
 
     private sealed class MonoSampleReader : IDisposable
@@ -692,11 +775,13 @@ public sealed class MeetingRecorder : IDisposable
         private readonly AudioFileReader _reader;
         private readonly int _channels;
         private readonly float[] _buffer;
+        private readonly SampleMeter? _meter;
         private int _bufferOffset;
         private int _bufferCount;
 
-        public MonoSampleReader(string path)
+        public MonoSampleReader(string path, SampleMeter? meter)
         {
+            _meter = meter;
             _reader = new AudioFileReader(path);
             _channels = _reader.WaveFormat.Channels;
             SampleRate = _reader.WaveFormat.SampleRate;
@@ -735,6 +820,7 @@ public sealed class MeetingRecorder : IDisposable
 
             _bufferOffset += _channels;
             monoSample = sum / _channels;
+            _meter?.Add(monoSample);
             return true;
         }
 
@@ -754,15 +840,22 @@ public sealed class MeetingRecorder : IDisposable
         private float _rightSample;
         private bool _hasSamples;
 
-        public ResampledSampleReader(StreamingTrack track)
+        public ResampledSampleReader(StreamingTrack track, SampleMeter? meter = null)
         {
             _track = track;
-            _source = new MonoSampleReader(track.Path);
+            _source = new MonoSampleReader(track.Path, meter);
             _hasSamples = _source.TryRead(out _leftSample);
             if (_hasSamples)
             {
                 _rightSample = _source.TryRead(out var right) ? right : _leftSample;
             }
+        }
+
+        public void ReadRemainingSource()
+        {
+            // Downsampling can leave a few source samples beyond the final
+            // interpolation pair. They still count for the original metrics.
+            while (_source.TryRead(out _)) { }
         }
 
         public bool TryRead(out float sample)

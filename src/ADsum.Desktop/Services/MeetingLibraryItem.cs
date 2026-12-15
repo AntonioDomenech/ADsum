@@ -24,6 +24,10 @@ public sealed record MeetingLibraryItem(
 
     public string DateText => StartedAt?.ToString("yyyy-MM-dd HH:mm") ?? LastWriteTime.ToString("yyyy-MM-dd HH:mm");
 
+    public string WhenLabel => (StartedAt ?? LastWriteTime).ToString("MMM d, yyyy   ·   HH:mm");
+
+    public string LengthLabel => RecordingDuration is { } time ? FormatDuration(time) : "—";
+
     public string DurationText => RecordingDuration is { } duration
         ? $"Duration: {FormatDuration(duration)}"
         : HasRecording

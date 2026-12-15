@@ -21,27 +21,28 @@ public static class TranscriptionModelCatalog
     public const string Gpt4oTranscribeDiarizeId = "gpt-4o-transcribe-diarize";
     public const string GptTranscribeId = "gpt-transcribe";
     public const string LegacyId = "legacy";
+    public const string LiveDraftId = "live-draft";
 
     public static IReadOnlyList<TranscriptionModelOption> All { get; } =
     [
         new(
             LocalWhisperPyannoteId,
             "Local Whisper + Pyannote",
-            "Current private local pipeline. Audio stays on this computer and speaker labels are included.",
+            "Audio stays on this computer. Requires the local speech runtime.",
             IncludesSpeakerDiarization: true,
             RequiresOpenAiKey: false,
             SupportsGeneralTerms: true),
         new(
             Gpt4oTranscribeDiarizeId,
             "OpenAI GPT-4o Transcribe Diarize",
-            "Cloud transcription with built-in speaker labels. OpenAI does not accept vocabulary hints for this specialized model.",
+            "Sends the MP3 to OpenAI. This model cannot use spelling terms.",
             IncludesSpeakerDiarization: true,
             RequiresOpenAiKey: true,
             SupportsGeneralTerms: false),
         new(
             GptTranscribeId,
             "OpenAI GPT Transcribe + Diarization",
-            "High-accuracy, term-guided GPT Transcribe wording combined with GPT-4o speaker labels and timestamps. This uses two OpenAI transcription passes.",
+            "Sends the MP3 to OpenAI twice for guided wording and speaker labels.",
             IncludesSpeakerDiarization: true,
             RequiresOpenAiKey: true,
             SupportsGeneralTerms: true)
@@ -57,6 +58,7 @@ public static class TranscriptionModelCatalog
         LocalWhisperPyannoteId => Resolve(LocalWhisperPyannoteId).DisplayName,
         Gpt4oTranscribeDiarizeId => Resolve(Gpt4oTranscribeDiarizeId).DisplayName,
         GptTranscribeId => Resolve(GptTranscribeId).DisplayName,
+        LiveDraftId => "OpenAI live draft",
         LegacyId => "Legacy / previous ADsum",
         _ => "Unknown transcription model"
     };

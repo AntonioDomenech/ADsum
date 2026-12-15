@@ -1,0 +1,63 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- The same five strokes form the app icon and the in-window wordmark. -->
+    <LinearGradientBrush x:Key="BrandGradient" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#816BFF" Offset="0" />
+        <GradientStop Color="#503AE0" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="ConsoleGradient" StartPoint="0,0.2" EndPoint="1,1">
+        <GradientStop Color="#151833" Offset="0" />
+        <GradientStop Color="#252051" Offset="0.58" />
+        <GradientStop Color="#191939" Offset="1" />
+    </LinearGradientBrush>
+
+    <Geometry x:Key="MicIcon">M8.5,6 A3.5,3.5 0 0 1 15.5,6 V12 A3.5,3.5 0 0 1 8.5,12 Z M5,11 V12 A7,7 0 0 0 19,12 V11 M12,19 V22 M9,22 H15</Geometry>
+    <Geometry x:Key="SpeakerIcon">M3,9 H6 L11,5 V19 L6,15 H3 Z M15,8.5 A5,5 0 0 1 15,15.5 M18,5.5 A9,9 0 0 1 18,18.5</Geometry>
+    <Geometry x:Key="LibraryIcon">M4,3 V21 M8,3 V21 M12,7 V21 M16,4 L21,21</Geometry>
+    <Geometry x:Key="GearIcon">M10,2 H14 L14.7,4.7 L17,6 L19.7,5.2 L21.8,8.7 L19.8,10.8 V13.2 L21.8,15.3 L19.7,18.8 L17,18 L14.7,19.3 L14,22 H10 L9.3,19.3 L7,18 L4.3,18.8 L2.2,15.3 L4.2,13.2 V10.8 L2.2,8.7 L4.3,5.2 L7,6 L9.3,4.7 Z M15.5,12 A3.5,3.5 0 1 1 8.5,12 A3.5,3.5 0 1 1 15.5,12</Geometry>
+    <Geometry x:Key="AudioIcon">M2,10 V14 M6,6 V18 M10,2 V22 M14,7 V17 M18,5 V19 M22,10 V14</Geometry>
+    <Geometry x:Key="RefreshIcon">M20,4 V10 H14 M20,10 A8.2,8.2 0 0 0 4,9 M4,20 V14 H10 M4,14 A8.2,8.2 0 0 0 20,15</Geometry>
+    <Geometry x:Key="TimerIcon">M9,2 H15 M12,2 V5 M19,5 L17.5,6.8 M12,9 V14 L15,15 M20,13.5 A8,8 0 1 1 4,13.5 A8,8 0 1 1 20,13.5</Geometry>
+    <Geometry x:Key="SlidersIcon">M3,6 H7 M11,6 H21 M3,12 H13 M17,12 H21 M3,18 H7 M11,18 H21 M11,6 A2,2 0 1 1 7,6 A2,2 0 1 1 11,6 M17,12 A2,2 0 1 1 13,12 A2,2 0 1 1 17,12 M11,18 A2,2 0 1 1 7,18 A2,2 0 1 1 11,18</Geometry>
+    <Geometry x:Key="DocumentIcon">M14,2 H6 Q4,2 4,4 V20 Q4,22 6,22 H18 Q20,22 20,20 V8 L14,2 V7 Q14,8 15,8 H20 M8,12 H16 M8,16 H14</Geometry>
+    <Geometry x:Key="CopyIcon">M11,8 H19 Q21,8 21,10 V19 Q21,21 19,21 H11 Q9,21 9,19 V10 Q9,8 11,8 Z M5,16 Q3,16 3,14 V5 Q3,3 5,3 H14 Q16,3 16,5</Geometry>
+    <Geometry x:Key="KeyIcon">M10,11 L3,18 V21 H6 L7,20 V18 H9 V16 L12,13 A6,6 0 1 0 10,11 M17,7 L17.3,7</Geometry>
+    <Geometry x:Key="LockIcon">M5,10 H19 Q20,10 20,11 V20 Q20,21 19,21 H5 Q4,21 4,20 V11 Q4,10 5,10 Z M7,10 V7 A5,5 0 0 1 17,7 V10 M12,14 V17</Geometry>
+    <Geometry x:Key="FolderIcon">M3,5 Q3,4 4,4 H9 L12,7 H20 Q21,7 21,8 V18 Q21,20 19,20 H5 Q3,20 3,18 Z M3,10 H21</Geometry>
+    <Geometry x:Key="SearchIcon">M17,10 A7,7 0 1 1 3,10 A7,7 0 1 1 17,10 M15,15 L21,21</Geometry>
+    <Geometry x:Key="ArrowIcon">M4,12 H20 M14,6 L20,12 L14,18</Geometry>
+    <Geometry x:Key="PlayIcon">M6,3 L20,12 L6,21 Z</Geometry>
+    <Geometry x:Key="StorageIcon">M3,13 L5,5 Q5.4,4 7,4 H17 Q18.6,4 19,5 L21,13 V18 Q21,20 19,20 H5 Q3,20 3,18 Z M3,13 H21 M7,16.5 H7.3 M11,16.5 H11.3</Geometry>
+    <Geometry x:Key="OpenIcon">M14,3 H21 V10 M11,13 L21,3 M10,4 H5 Q3,4 3,6 V19 Q3,21 5,21 H18 Q20,21 20,19 V14</Geometry>
+    <Geometry x:Key="CloseIcon">M5,5 L19,19 M5,19 L19,5</Geometry>
+
+    <DataTemplate x:Key="TranscriptArtwork">
+        <Viewbox Width="180" Height="140" Stretch="Uniform" IsHitTestVisible="False">
+            <Canvas Width="180" Height="140">
+                <Ellipse Canvas.Left="28" Canvas.Top="7" Width="124" Height="124" Fill="#F4F2FF" />
+                <Ellipse Canvas.Left="38" Canvas.Top="16" Width="106" Height="106" Fill="#EBE9FF" />
+                <Border Canvas.Left="60" Canvas.Top="30" Width="69" Height="85" CornerRadius="10"
+                        Background="#CCC4FF" RenderTransformOrigin=".5,.5">
+                    <Border.RenderTransform><RotateTransform Angle="11" /></Border.RenderTransform>
+                </Border>
+                <Border Canvas.Left="51" Canvas.Top="26" Width="72" Height="86" CornerRadius="10"
+                        Background="White" BorderBrush="#C1BAF7" BorderThickness="1.5" RenderTransformOrigin=".5,.5">
+                    <Border.RenderTransform><RotateTransform Angle="-7" /></Border.RenderTransform>
+                    <Canvas>
+                        <Path Stroke="#7564EB" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M14,17 H32" />
+                        <Path Stroke="#D5D1F8" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M14,31 H54 M14,43 H48 M14,55 H55 M14,67 H34" />
+                    </Canvas>
+                </Border>
+                <Border Canvas.Left="89" Canvas.Top="64" Width="55" Height="49" CornerRadius="15"
+                        Background="{StaticResource BrandGradient}" BorderThickness="3" BorderBrush="#F4F2FF">
+                    <Path Data="M10,19 V24 M16,14 V29 M22,9 V34 M28,16 V27 M34,12 V31 M40,19 V24"
+                          Stroke="White" StrokeThickness="3.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                </Border>
+                <Path Fill="#A499F9" Data="M144,25 Q145,33 152,34 Q145,35 144,43 Q143,35 136,34 Q143,33 144,25 Z M28,86 Q29,92 34,93 Q29,94 28,100 Q27,94 22,93 Q27,92 28,86 Z"/>
+                <Ellipse Canvas.Left="31" Canvas.Top="37" Width="5" Height="5" Fill="#BDB4FF" />
+                <Ellipse Canvas.Left="152" Canvas.Top="77" Width="4" Height="4" Fill="#9B8CFF" />
+            </Canvas>
+        </Viewbox>
+    </DataTemplate>
+</ResourceDictionary>

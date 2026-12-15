@@ -27,9 +27,8 @@ if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     throw "LOCALAPPDATA is not available. ADsum cannot choose a private runtime folder."
 }
 
-# Keep the existing private root so an ADsum v3 preview upgrade can reuse its
-# Python and CUDA files. Recordings live elsewhere and are never changed here.
-$RuntimeRoot = Join-Path $env:LOCALAPPDATA "ADsum\MossRuntime"
+# ADsum 4 owns a separate runtime, even when -Force is used.
+$RuntimeRoot = Join-Path $env:LOCALAPPDATA "ADsum4\MossRuntime"
 $VenvDirectory = Join-Path $RuntimeRoot ".venv"
 $PythonExecutable = Join-Path $VenvDirectory "Scripts\python.exe"
 $ManagedPythonDirectory = Join-Path $RuntimeRoot "Python"

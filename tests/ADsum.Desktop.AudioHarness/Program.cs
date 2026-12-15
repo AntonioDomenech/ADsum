@@ -25,8 +25,11 @@ try
 
     RunCompatibilityChecks(root);
     RunLibraryDurationChecks(root);
-    RunCompressionAndTranscriptVersionChecks(root);
     RunDiarizedAlignmentChecks();
+    if (!args.Contains("--audio-only"))
+    {
+        RunCompressionAndTranscriptVersionChecks(root);
+    }
 }
 
 finally
@@ -281,7 +284,14 @@ void RunCompatibilityChecks(string directory)
     LegacyMixWaveFiles(inputs, expectedPath);
     File.WriteAllBytes(staleFloatMixPath, new byte[] { 1, 2, 3 });
     File.WriteAllBytes(stalePendingWavePath, new byte[] { 4, 5, 6 });
-    MeetingRecorder.MixWaveFiles(inputs, actualPath);
+    var originals = new Dictionary<string, TrackMetrics>();
+    var measured = MeetingRecorder.MixWaveFiles(inputs, actualPath, originals);
+    Assert(originals.Count == 3, "missing or empty channel counted");
+    foreach (var path in new[] { microphonePath, systemPath, floatDevicePath })
+    {
+        Assert(originals[path] == MeetingRecorder.MeasureWaveFile(path), $"inline metrics changed for {path}");
+    }
+    Assert(measured == MeetingRecorder.MeasureWaveFile(actualPath), "inline final metrics changed");
 
     var expectedBytes = File.ReadAllBytes(expectedPath);
     var actualBytes = File.ReadAllBytes(actualPath);
@@ -325,7 +335,8 @@ void RunMemoryCheck(string directory, int minutes)
     });
 
     var stopwatch = Stopwatch.StartNew();
-    MeetingRecorder.MixWaveFiles(new[] { inputPath }, outputPath);
+    var originals = new Dictionary<string, TrackMetrics>();
+    var measured = MeetingRecorder.MixWaveFiles(new[] { inputPath }, outputPath, originals);
     stopwatch.Stop();
     stop.Cancel();
     sampler.GetAwaiter().GetResult();
@@ -334,6 +345,7 @@ void RunMemoryCheck(string directory, int minutes)
 
     var metrics = MeetingRecorder.MeasureWaveFile(outputPath);
     var expectedDuration = TimeSpan.FromMinutes(minutes);
+    Assert(metrics == measured && originals[inputPath].Duration == expectedDuration, "inline duration changed on long audio");
     Assert(Math.Abs((metrics.Duration - expectedDuration).TotalMilliseconds) < 1, "long output duration changed");
     Assert(metrics.Peak == 0 && metrics.Rms == 0, "silent fixture did not remain silent");
 

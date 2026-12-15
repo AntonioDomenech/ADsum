@@ -16,14 +16,20 @@ public sealed class AudioDeviceService
     {
         using var enumerator = new MMDeviceEnumerator();
         var defaultId = TryGetDefaultId(enumerator, flow);
-        return enumerator
-            .EnumerateAudioEndPoints(flow, DeviceState.Active)
-            .Select(device => new AudioDeviceInfo(
-                device.ID,
-                CleanName(device.FriendlyName) + (device.ID == defaultId ? " (default)" : ""),
-                device.ID == defaultId,
-                BluetoothWarning(device.FriendlyName, flow)))
-            .ToList();
+        var devices = new List<AudioDeviceInfo>();
+        foreach (var device in enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active))
+        {
+            using (device)
+            {
+                // Both properties go through Windows COM. Resolve each only once.
+                var id = device.ID;
+                var name = CleanName(device.FriendlyName);
+                var isDefault = id == defaultId;
+                devices.Add(new AudioDeviceInfo(id, isDefault ? $"{name} (default)" : name,
+                    isDefault, BluetoothWarning(name, flow)));
+            }
+        }
+        return devices;
     }
 
     private static MMDevice GetDevice(DataFlow flow, string id)
@@ -41,7 +47,8 @@ public sealed class AudioDeviceService
     {
         try
         {
-            return enumerator.GetDefaultAudioEndpoint(flow, Role.Multimedia).ID;
+            using var device = enumerator.GetDefaultAudioEndpoint(flow, Role.Multimedia);
+            return device.ID;
         }
         catch
         {
@@ -56,7 +63,7 @@ public sealed class AudioDeviceService
         var lower = name.ToLowerInvariant();
         if (lower.Contains("headset") || lower.Contains("hands-free"))
         {
-            return "Bluetooth headset microphones can switch Windows into hands-free mode. If playback quality drops, try a separate mic.";
+            return "If headset audio loses quality in hands-free mode, try a separate microphone.";
         }
         if (flow == DataFlow.Render && (lower.Contains("buds") || lower.Contains("bluetooth")))
         {

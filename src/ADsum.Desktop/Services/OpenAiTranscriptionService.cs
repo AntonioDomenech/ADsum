@@ -73,18 +73,17 @@ public sealed class OpenAiTranscriptionService
                     .ConfigureAwait(false);
                 return FormatDiarizedTranscript(single, wasChunked: false);
             }
-            catch (InvalidOperationException ex) when (
+            catch (OpenAiRequestException ex) when (
                 (model.Id == TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId ||
                  model.Id == TranscriptionModelCatalog.GptTranscribeId) &&
-                IsRecoverableFullRecordingError(ex))
+                ex.TrySmallerAudioFiles)
             {
                 progress?.Report("The full recording exceeded the speaker-model limit; splitting the compressed MP3");
             }
         }
 
         var tempDirectory = Path.Combine(
-            Path.GetTempPath(),
-            "ADsum",
+            AppPaths.Temporary,
             "OpenAiTranscriptionChunks",
             Guid.NewGuid().ToString("N"));
         try
@@ -239,8 +238,7 @@ public sealed class OpenAiTranscriptionService
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException(
-                $"OpenAI transcription failed with {model.DisplayName}: {(int)response.StatusCode} {response.ReasonPhrase}\n{body}");
+            throw new OpenAiRequestException(response.StatusCode, body);
         }
 
         return model.Id == TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId
@@ -396,15 +394,6 @@ public sealed class OpenAiTranscriptionService
         .Where(value => value.Length > 0)
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
-
-    private static bool IsRecoverableFullRecordingError(Exception ex)
-    {
-        var message = ex.Message;
-        return (message.Contains("\"param\": \"file\"", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("\"code\": \"invalid_value\"", StringComparison.OrdinalIgnoreCase)) ||
-               (message.Contains("audio duration", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("longer than", StringComparison.OrdinalIgnoreCase));
-    }
 
     private static string FormatTimestamp(TimeSpan value) => value.TotalHours >= 1
         ? value.ToString(@"h\:mm\:ss")

@@ -1,7 +1,7 @@
 namespace ADsum.Desktop.Services;
 
 /// <summary>
-/// Keeps recording and local speech work inside one ADsum v3 process.
+/// Keeps recording and local speech work inside one ADsum 4 process.
 ///
 /// The named mutex is deliberately used only as a kernel-object existence
 /// marker. It is never acquired, so there is no thread-affine ownership to
@@ -10,7 +10,7 @@ namespace ADsum.Desktop.Services;
 internal sealed class SingleInstanceMarker : IDisposable
 {
     private const string InstanceName =
-        "ADsum.Desktop.RecordingAndMoss.8C39D10B-6E4B-4DF8-95CB-4CA658905F5D";
+        "ADsum4.Desktop.RecordingAndMoss.EF328B51-7A7E-4F85-BD7A-0C920B997086";
 
     private Mutex? _marker;
 

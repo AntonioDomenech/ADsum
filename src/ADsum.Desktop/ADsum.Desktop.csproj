@@ -6,14 +6,21 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <AssemblyName>ADsum</AssemblyName>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>ADsum4</AssemblyName>
     <RootNamespace>ADsum.Desktop</RootNamespace>
-    <Version>3.2.1</Version>
-    <FileVersion>3.2.1.0</FileVersion>
-    <Product>ADsum</Product>
+    <ApplicationIcon>Design\ADsum4.ico</ApplicationIcon>
+    <Version>4.0.0</Version>
+    <FileVersion>4.0.0.0</FileVersion>
+    <Product>ADsum 4</Product>
+    <Description>ADsum 4 meeting recorder</Description>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ADsum.Desktop.AudioHarness" />
+    <Resource Include="Design\Fonts\*.ttf" />
+    <Content Include="Design\Fonts\Inter-OFL.txt" Link="Inter-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <PackageReference Include="NAudio" Version="2.3.0" />
   </ItemGroup>
 

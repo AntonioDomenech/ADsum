@@ -4,7 +4,7 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$Version = "3.2.1"
+$Version = "4.0.0"
 $Root = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
 $ProjectPath = Join-Path $Root "src\ADsum.Desktop\ADsum.Desktop.csproj"
 $PyprojectPath = Join-Path $Root "pyproject.toml"
@@ -12,12 +12,15 @@ $SetupScriptPath = Join-Path $Root "scripts\setup_moss_runtime.ps1"
 $MossSourceDirectory = Join-Path $Root "src\ADsum.Desktop\Moss"
 $LocalSpeechWorkerPath = Join-Path $MossSourceDirectory "local_speech_worker.py"
 $MossRequirementsPath = Join-Path $MossSourceDirectory "requirements.txt"
-$V3GuidePath = Join-Path $Root "docs\v3-local-moss.md"
-$V32GuidePath = Join-Path $Root "docs\v3.2-transcription-models.md"
+$GuidePath = Join-Path $Root "docs\ADsum-4.md"
+$NAudioLicensePath = Join-Path $Root "docs\NAudio-LICENSE.txt"
 $DistDirectory = Join-Path $Root "dist"
-$PublishDirectory = Join-Path $DistDirectory (".publish-" + [guid]::NewGuid().ToString("N"))
+$StageDirectory = Join-Path $DistDirectory (".publish-" + [guid]::NewGuid().ToString("N"))
+$BundleName = "ADsum-$Version"
+$PublishDirectory = Join-Path $StageDirectory $BundleName
 $ArtifactName = "ADsum-v$Version-windows-x64.zip"
 $ZipPath = Join-Path $DistDirectory $ArtifactName
+$StagedZip = Join-Path $StageDirectory $ArtifactName
 $ShaPath = "$ZipPath.sha256"
 
 $Dotnet = "dotnet"
@@ -25,7 +28,29 @@ if (Test-Path -LiteralPath "C:\Program Files\dotnet\dotnet.exe") {
     $Dotnet = "C:\Program Files\dotnet\dotnet.exe"
 }
 
-foreach ($requiredPath in @($ProjectPath, $PyprojectPath, $SetupScriptPath, $LocalSpeechWorkerPath, $MossRequirementsPath, $V3GuidePath, $V32GuidePath)) {
+function Get-PublishedVersion([string] $FilePath) {
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+        return (Get-Item -LiteralPath $FilePath).VersionInfo.FileVersion
+    }
+
+    # FileVersionInfo cannot read a native Windows apphost on other hosts.
+    # Inspect the PE resource directory only, without loading the bundle.
+    $stream = [System.IO.File]::OpenRead($FilePath)
+    try {
+        $pe = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+        try {
+            $table = $pe.PEHeaders.PEHeader.ResourceTableDirectory
+            $bytes = [byte[]]$pe.GetSectionData($table.RelativeVirtualAddress).GetContent(0, $table.Size)
+            $strings = [System.Text.Encoding]::Unicode.GetString($bytes)
+            if ($strings -match 'FileVersion\x00+(\d+\.\d+\.\d+\.\d+)\x00') {
+                return $Matches[1]
+            }
+            throw "Could not read the file version from $FilePath."
+        } finally { $pe.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+foreach ($requiredPath in @($ProjectPath, $PyprojectPath, $SetupScriptPath, $LocalSpeechWorkerPath, $MossRequirementsPath, $GuidePath, $NAudioLicensePath)) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {
         throw "Required release input is missing: $requiredPath"
     }
@@ -58,7 +83,9 @@ try {
         --self-contained true `
         -p:PublishSingleFile=true `
         -p:IncludeNativeLibrariesForSelfExtract=true `
-        -p:EnableCompressionInSingleFile=true `
+        -p:EnableCompressionInSingleFile=false `
+        -p:PublishReadyToRun=true `
+        -p:PublishReadyToRunComposite=false `
         -p:DebugType=None `
         -p:DebugSymbols=false `
         -o $PublishDirectory
@@ -75,17 +102,26 @@ try {
         }
     }
 
-    $PublishedExe = Join-Path $PublishDirectory "ADsum.exe"
-    $PublishedFileVersion = (Get-Item -LiteralPath $PublishedExe).VersionInfo.FileVersion
+    $PublishedExe = Join-Path $PublishDirectory "ADsum4.exe"
+    $PublishedFileVersion = Get-PublishedVersion $PublishedExe
     if ($PublishedFileVersion -ne "$Version.0") {
-        throw "Published ADsum.exe has FileVersion $PublishedFileVersion; expected $Version.0."
+        throw "Published ADsum4.exe has FileVersion $PublishedFileVersion; expected $Version.0."
     }
 
     Copy-Item -LiteralPath $SetupScriptPath -Destination (Join-Path $PublishDirectory "setup_moss_runtime.ps1") -Force
-    Copy-Item -LiteralPath $V3GuidePath -Destination (Join-Path $PublishDirectory "v3-local-moss.md") -Force
-    Copy-Item -LiteralPath $V32GuidePath -Destination (Join-Path $PublishDirectory "v3.2-transcription-models.md") -Force
-    Copy-Item -LiteralPath (Join-Path $Root "README.md") -Destination (Join-Path $PublishDirectory "README.md") -Force
+    Copy-Item -LiteralPath $GuidePath -Destination (Join-Path $PublishDirectory "README.md") -Force
     Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $PublishDirectory "LICENSE") -Force
+    Copy-Item -LiteralPath $NAudioLicensePath -Destination (Join-Path $PublishDirectory "NAudio-LICENSE.txt") -Force
+
+    # Ship the license and third-party notices for this build's actual runtime.
+    $AssetsPath = Join-Path (Split-Path -Parent $ProjectPath) "obj\project.assets.json"
+    $Assets = Get-Content -LiteralPath $AssetsPath -Raw | ConvertFrom-Json
+    $Packs = $Assets.project.frameworks.PSObject.Properties.Value.downloadDependencies
+    $Runtime = $Packs | Where-Object { $_.name -eq "Microsoft.NETCore.App.Runtime.win-x64" }
+    $RuntimeVersion = ($Runtime.version.TrimStart('[') -split ',')[0]
+    $RuntimeDirectory = Join-Path $Assets.project.restore.packagesPath "microsoft.netcore.app.runtime.win-x64\$RuntimeVersion"
+    Copy-Item -LiteralPath (Join-Path $RuntimeDirectory "LICENSE.TXT") -Destination (Join-Path $PublishDirectory "dotnet-LICENSE.txt")
+    Copy-Item -LiteralPath (Join-Path $RuntimeDirectory "THIRD-PARTY-NOTICES.TXT") -Destination (Join-Path $PublishDirectory "dotnet-NOTICES.txt")
 
     $ForbiddenModelFiles = Get-ChildItem -LiteralPath $PublishDirectory -Recurse -File | Where-Object {
         $_.Extension -in @(".safetensors", ".bin", ".pt", ".pth", ".ckpt")
@@ -104,25 +140,27 @@ try {
         throw "Python cache files must not be embedded in the release ZIP. Found:$([Environment]::NewLine)$ForbiddenList"
     }
 
-    foreach ($existingArtifact in @($ZipPath, $ShaPath)) {
-        if (Test-Path -LiteralPath $existingArtifact) {
-            Remove-Item -LiteralPath $existingArtifact -Force
-        }
-    }
-
-    Compress-Archive -Path (Join-Path $PublishDirectory "*") -DestinationPath $ZipPath -CompressionLevel Optimal
-
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $Archive = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    # Validate in staging before replacing any earlier build. Keep every file
+    # under a versioned folder, even when extracting beside v3.
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $PublishDirectory, $StagedZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+    $Archive = [System.IO.Compression.ZipFile]::OpenRead($StagedZip)
     try {
-        $EntryNames = @($Archive.Entries | ForEach-Object { $_.FullName.Replace("\", "/") })
+        $EntryNames = @($Archive.Entries | ForEach-Object {
+            $name = $_.FullName.Replace("\", "/")
+            if (-not $name.StartsWith("$BundleName/")) { throw "File outside the versioned folder: $name" }
+            $name.Substring($BundleName.Length + 1)
+        })
         $RequiredEntries = @(
-            "ADsum.exe",
+            "ADsum4.exe",
             "Moss/local_speech_worker.py",
             "Moss/requirements.txt",
             "setup_moss_runtime.ps1",
-            "v3-local-moss.md",
-            "v3.2-transcription-models.md",
+            "Inter-OFL.txt",
+            "NAudio-LICENSE.txt",
+            "dotnet-LICENSE.txt",
+            "dotnet-NOTICES.txt",
             "README.md",
             "LICENSE"
         )
@@ -131,11 +169,9 @@ try {
             throw "Release ZIP is missing required entries: $($MissingEntries -join ', ')"
         }
 
-        $ForbiddenEntries = @($EntryNames | Where-Object {
-            $_ -match "\.(safetensors|bin|pt|pth|ckpt|gguf)$" -or
-            $_ -match "(^|/)__pycache__/" -or
-            $_ -match "\.pyc$"
-        })
+        # Allow only the checked release files. This also excludes local
+        # settings, .env files, private recordings, weights and caches.
+        $ForbiddenEntries = @($EntryNames | Where-Object { $_ -notin $RequiredEntries })
         if ($ForbiddenEntries) {
             throw "Release ZIP contains forbidden entries: $($ForbiddenEntries -join ', ')"
         }
@@ -144,16 +180,18 @@ try {
         $Archive.Dispose()
     }
 
-    $Hash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $Hash = (Get-FileHash -LiteralPath $StagedZip -Algorithm SHA256).Hash.ToLowerInvariant()
     $HashLine = "$Hash  $ArtifactName$([Environment]::NewLine)"
-    [System.IO.File]::WriteAllText($ShaPath, $HashLine, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText("$StagedZip.sha256", $HashLine, [System.Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $StagedZip -Destination $ZipPath -Force
+    Move-Item -LiteralPath "$StagedZip.sha256" -Destination $ShaPath -Force
 
     Write-Host "Built $ZipPath"
     Write-Host "SHA-256 $Hash"
     Write-Host "Checksum file $ShaPath"
 }
 finally {
-    if (Test-Path -LiteralPath $PublishDirectory) {
-        Remove-Item -LiteralPath $PublishDirectory -Recurse -Force
+    if (Test-Path -LiteralPath $StageDirectory) {
+        Remove-Item -LiteralPath $StageDirectory -Recurse -Force
     }
 }

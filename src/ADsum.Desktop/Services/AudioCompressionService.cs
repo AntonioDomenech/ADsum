@@ -77,9 +77,10 @@ public sealed class AudioCompressionService
             return new AudioCompressionBatchResult(0, 0, 0, []);
         }
 
-        var sources = Directory
-            .EnumerateDirectories(recordingsRoot)
-            .Select(FindOriginalRecording)
+        var sources = new DirectoryInfo(recordingsRoot)
+            .EnumerateDirectories()
+            .Where(directory => (directory.Attributes & FileAttributes.ReparsePoint) == 0)
+            .Select(directory => FindOriginalRecording(directory.FullName))
             .Where(path => path is not null)
             .Cast<string>()
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
@@ -97,13 +98,13 @@ public sealed class AudioCompressionService
             progress?.Report($"Compressing recording {index + 1} of {sources.Count}: {Path.GetFileName(Path.GetDirectoryName(source))}");
             try
             {
-                await EnsureCompressedAsync(source, cancellationToken: cancellationToken).ConfigureAwait(false);
                 if (alreadyReady)
                 {
                     reused++;
                 }
                 else
                 {
+                    await EnsureCompressedAsync(source, cancellationToken: cancellationToken).ConfigureAwait(false);
                     converted++;
                 }
             }
@@ -164,8 +165,17 @@ public sealed class AudioCompressionService
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var reader = new AudioFileReader(sourcePath);
-        MediaFoundationApi.Startup();
-        MediaFoundationEncoder.EncodeToMp3(reader, outputPath, SpeechBitRate);
+        try
+        {
+            MediaFoundationApi.Startup();
+            MediaFoundationEncoder.EncodeToMp3(reader, outputPath, SpeechBitRate);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or
+            PlatformNotSupportedException or System.Runtime.InteropServices.ExternalException)
+        {
+            throw new InvalidOperationException(
+                "Check the Windows media encoder and free disk space. Windows N requires the Media Feature Pack.", ex);
+        }
         cancellationToken.ThrowIfCancellationRequested();
     }
 

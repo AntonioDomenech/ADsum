@@ -8,7 +8,58 @@ public static class MeetingArtifactStore
     public const string RecordingFileName = "recording.wav";
     public const string LegacyTranscriptFileName = "transcription.md";
     public const string LegacyMinutesFileName = "meeting-minutes.md";
+    public const string LiveDraftFileName = "transcription-live-draft.md";
     private const int MaxSlugLength = 80;
+
+    // Keep provenance in the Markdown file. The library already shows the
+    // title, date and model, so open the preview at the first spoken words.
+    internal static string TranscriptBody(string markdown)
+    {
+        if (!markdown.StartsWith("# Live transcript — ", StringComparison.Ordinal) &&
+            !markdown.StartsWith("# Speaker Transcript - ", StringComparison.Ordinal))
+        {
+            return markdown;
+        }
+        const string marker = "\n## Transcript";
+        var start = markdown.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0) return markdown;
+        var body = markdown[(start + marker.Length)..].Trim();
+        return markdown.AsSpan(0, start).Contains("\nPartial draft.", StringComparison.Ordinal)
+            ? $"Partial draft. Some speech may be missing.{Environment.NewLine}{Environment.NewLine}{body}"
+            : body;
+    }
+
+    internal static RecordingResult SaveLiveDraft(RecordingResult result, LiveDraft draft)
+    {
+        var text = draft.ToText();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return result;
+        }
+
+        var name = NeedsGeneratedTopic(result.Name)
+            ? MeetingTopicFallback.FromTranscript(text, result.StartedAt)
+            : result.Name;
+        var header = new StringBuilder()
+            .AppendLine($"# Live transcript — {name}")
+            .AppendLine()
+            .AppendLine($"Recorded: {result.StartedAt:yyyy-MM-dd HH:mm}")
+            .AppendLine($"Transcription model: {OpenAiLiveTranscription.Model}")
+            .AppendLine("Source: live microphone and system audio. Times are approximate. No speaker labels.")
+            .AppendLine(draft.IsPartial
+                ? "Partial draft. Some speech may be missing. Transcribe the saved recording for a complete version."
+                : "Live draft. Transcribe the saved recording separately for speaker labels.")
+            .AppendLine().AppendLine("## Transcript").AppendLine();
+        var path = Path.Combine(result.SessionDirectory, LiveDraftFileName);
+        File.WriteAllText(path + ".tmp", header.AppendLine(text).ToString(), Encoding.UTF8);
+        File.Move(path + ".tmp", path, overwrite: true);
+        result = result with { TranscriptPath = path };
+        if (name != result.Name)
+        {
+            result = MoveToTopicDirectory(result, name);
+        }
+        return RenameRecordingForTopic(result);
+    }
 
     public static RecordingResult SaveTranscript(RecordingResult result, string transcript, string? generatedTopic = null)
     {

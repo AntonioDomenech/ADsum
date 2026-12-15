@@ -190,8 +190,8 @@ def load_request(request_file: str | None) -> dict[str, Any]:
 def default_runtime_root() -> Path:
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
-        return Path(local_app_data) / "ADsum" / "MossRuntime"
-    return Path.home() / ".adsum" / "MossRuntime"
+        return Path(local_app_data) / "ADsum4" / "MossRuntime"
+    return Path.home() / ".adsum4" / "MossRuntime"
 
 
 def default_asr_model_path() -> Path:

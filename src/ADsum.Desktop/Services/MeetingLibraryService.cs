@@ -9,46 +9,72 @@ public sealed partial class MeetingLibraryService
 {
     public MeetingLibraryService(string? rootDirectory = null)
     {
-        RootDirectory = rootDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ADsum",
-            "Recordings");
+        RootDirectory = rootDirectory ?? AppPaths.Recordings;
     }
 
     public string RootDirectory { get; }
 
-    public IReadOnlyList<MeetingLibraryItem> GetMeetings()
+    public IReadOnlyList<MeetingLibraryItem> GetMeetings(CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(RootDirectory))
         {
-            return Array.Empty<MeetingLibraryItem>();
+            return [];
         }
 
-        return Directory
-            .EnumerateDirectories(RootDirectory)
-            .Select(CreateItem)
-            .OrderByDescending(item => item.StartedAt ?? item.LastWriteTime)
-            .ToList();
+        var meetings = new List<MeetingLibraryItem>();
+        foreach (var directory in new DirectoryInfo(RootDirectory).EnumerateDirectories())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if ((directory.Attributes & FileAttributes.ReparsePoint) == 0 &&
+                    CreateItem(directory) is { } item)
+                {
+                    meetings.Add(item);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A folder may be renamed by a background job during refresh.
+            }
+        }
+        return meetings.OrderByDescending(item => item.StartedAt ?? item.LastWriteTime).ToList();
     }
 
-    private static MeetingLibraryItem CreateItem(string directory)
+    private static MeetingLibraryItem? CreateItem(DirectoryInfo directory)
     {
-        var info = new DirectoryInfo(directory);
-        var folderName = info.Name;
-        var (startedAt, topic) = ParseFolderName(folderName);
-        var recordingPath = FindRecordingPath(directory, topic);
-        var transcriptVersions = FindTranscriptVersions(directory);
+        // One directory enumeration supplies filenames and timestamps. Do not
+        // open any Markdown or MP3 files while populating the meeting list.
+        var (startedAt, topic) = ParseFolderName(directory.Name);
+        var files = directory.GetFiles().OrderByDescending(file => file.LastWriteTimeUtc).ToArray();
+        string? Find(string name) =>
+            files.FirstOrDefault(file => file.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.FullName;
+        string? Match(string prefix, string suffix) =>
+            files.FirstOrDefault(file => file.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                file.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))?.FullName;
+
+        var recording = Find(MeetingArtifactStore.RecordingFileNameForTopic(topic))
+            ?? Find(MeetingArtifactStore.RecordingFileName) ?? Find("mixed.wav") ?? Match("recording-", ".wav");
+        var notes = Find(MeetingArtifactStore.NotesFileNameForTopic(topic))
+            ?? Find(MeetingArtifactStore.LegacyMinutesFileName) ?? Match("notes-", ".md");
+        var versions = files
+            .Where(file => file.Name.StartsWith("transcription", StringComparison.OrdinalIgnoreCase) &&
+                file.Extension.Equals(".md", StringComparison.OrdinalIgnoreCase))
+            .Select(file =>
+            {
+                var model = ModelIdFromTranscriptFile(file.Name);
+                return new TranscriptVersion(model, TranscriptionModelCatalog.DisplayNameFor(model),
+                    file.FullName, file.LastWriteTime);
+            }).ToList();
+        if (recording is null && notes is null && versions.Count == 0)
+        {
+            return null;
+        }
+
         return new MeetingLibraryItem(
-            topic,
-            directory,
-            startedAt,
-            info.LastWriteTime,
-            recordingPath,
-            ReadRecordingDuration(recordingPath),
-            FindCompressedRecordingPath(directory),
-            transcriptVersions.FirstOrDefault()?.Path,
-            FindNotesPath(directory, topic),
-            transcriptVersions);
+            topic, directory.FullName, startedAt, directory.LastWriteTime,
+            recording, ReadRecordingDuration(recording), Find(AudioCompressionService.CompressedFileName),
+            versions.FirstOrDefault()?.Path, notes, versions);
     }
 
     private static TimeSpan? ReadRecordingDuration(string? recordingPath)
@@ -103,50 +129,12 @@ public sealed partial class MeetingLibraryService
         return CultureInfo.CurrentCulture.TextInfo.ToTitleCase(text.ToLowerInvariant());
     }
 
-    private static string? FirstExistingPath(string directory, params string[] fileNames)
+    private static string ModelIdFromTranscriptFile(string fileName)
     {
-        foreach (var fileName in fileNames)
+        if (fileName.Equals(MeetingArtifactStore.LiveDraftFileName, StringComparison.OrdinalIgnoreCase))
         {
-            var path = Path.Combine(directory, fileName);
-            if (File.Exists(path))
-            {
-                return path;
-            }
+            return TranscriptionModelCatalog.LiveDraftId;
         }
-
-        return null;
-    }
-
-    private static string? FindRecordingPath(string directory, string topic) =>
-        FirstExistingPath(
-            directory,
-            MeetingArtifactStore.RecordingFileNameForTopic(topic),
-            MeetingArtifactStore.RecordingFileName,
-            "mixed.wav")
-        ?? FirstMatchingPath(directory, "recording-*.wav");
-
-    private static string? FindCompressedRecordingPath(string directory)
-    {
-        var path = Path.Combine(directory, AudioCompressionService.CompressedFileName);
-        return File.Exists(path) ? path : null;
-    }
-
-    private static IReadOnlyList<TranscriptVersion> FindTranscriptVersions(string directory)
-    {
-        return Directory
-            .EnumerateFiles(directory, "transcription*.md")
-            .Select(path => new TranscriptVersion(
-                ModelIdFromTranscriptFile(path),
-                TranscriptionModelCatalog.DisplayNameFor(ModelIdFromTranscriptFile(path)),
-                path,
-                File.GetLastWriteTime(path)))
-            .OrderByDescending(version => version.LastWriteTime)
-            .ToList();
-    }
-
-    private static string ModelIdFromTranscriptFile(string path)
-    {
-        var fileName = Path.GetFileName(path);
         foreach (var model in TranscriptionModelCatalog.All)
         {
             if (fileName.StartsWith($"transcription-{model.Id}-", StringComparison.OrdinalIgnoreCase))
@@ -156,21 +144,6 @@ public sealed partial class MeetingLibraryService
         }
 
         return TranscriptionModelCatalog.LegacyId;
-    }
-
-    private static string? FindNotesPath(string directory, string topic) =>
-        FirstExistingPath(
-            directory,
-            MeetingArtifactStore.NotesFileNameForTopic(topic),
-            MeetingArtifactStore.LegacyMinutesFileName)
-        ?? FirstMatchingPath(directory, "notes-*.md");
-
-    private static string? FirstMatchingPath(string directory, string pattern)
-    {
-        return Directory
-            .EnumerateFiles(directory, pattern)
-            .OrderByDescending(File.GetLastWriteTime)
-            .FirstOrDefault();
     }
 
     [GeneratedRegex("^(?<stamp>\\d{8}-\\d{6}|\\d{8}-\\d{4})-?")]

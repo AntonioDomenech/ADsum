@@ -56,7 +56,7 @@ public sealed class MossTranscriptionService : IDisposable
 
         var fullAudioPath = Path.GetFullPath(audioPath);
         var requestId = Guid.NewGuid().ToString("N");
-        var jobDirectory = Path.Combine(Path.GetTempPath(), "ADsum", "LocalSpeech", requestId);
+        var jobDirectory = Path.Combine(AppPaths.Temporary, "LocalSpeech", requestId);
         var outputPath = Path.Combine(jobDirectory, "result.json");
         var checkpointDirectory = CheckpointDirectoryFor(fullAudioPath);
         Directory.CreateDirectory(jobDirectory);
@@ -656,9 +656,7 @@ public sealed class MossTranscriptionService : IDisposable
     {
         var configured = Setting("ADSUM_LOCAL_SPEECH_PYTHON", "ADSUM_MOSS_PYTHON");
         var path = configured ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ADsum",
-            "MossRuntime",
+            AppPaths.SpeechRuntime,
             ".venv",
             "Scripts",
             "python.exe");
@@ -691,7 +689,7 @@ public sealed class MossTranscriptionService : IDisposable
         if (path is null)
         {
             throw new FileNotFoundException(
-                "The local speech worker was not found. Expected Moss\\local_speech_worker.py beside ADsum.exe, " +
+                "The local speech worker was not found. Expected Moss\\local_speech_worker.py beside ADsum4.exe, " +
                 "or set ADSUM_LOCAL_SPEECH_WORKER to its location.");
         }
         return path;
@@ -712,9 +710,7 @@ public sealed class MossTranscriptionService : IDisposable
         }
 
         var localSnapshot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ADsum",
-            "MossRuntime",
+            AppPaths.SpeechRuntime,
             relativeDefaultPath);
         return Directory.Exists(localSnapshot) ? localSnapshot : null;
     }
@@ -784,9 +780,7 @@ public sealed class MossTranscriptionService : IDisposable
         var normalizedPath = Path.GetFullPath(audioPath).ToUpperInvariant();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedPath)))[..24];
         return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ADsum",
-            "MossRuntime",
+            AppPaths.SpeechRuntime,
             "Checkpoints",
             "LocalSpeech",
             hash);
