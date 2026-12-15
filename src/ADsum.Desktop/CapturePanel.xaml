@@ -1,44 +1,111 @@
 <UserControl x:Class="ADsum.Desktop.CapturePanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid Margin="4">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             SizeChanged="Panel_SizeChanged" FontFamily="{StaticResource BrandFont}"
+             Foreground="{StaticResource TextBrush}">
+    <Grid Margin="0,10,0,0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel x:Name="Composer" Margin="0,0,0,8">
-            <TextBox x:Name="DraftBox" MinHeight="64" MaxHeight="100" TextWrapping="Wrap" AcceptsReturn="True"
-                     VerticalScrollBarVisibility="Auto" Padding="8" TextChanged="DraftBox_TextChanged" PreviewKeyDown="DraftBox_PreviewKeyDown"
-                     AutomationProperties.Name="Personal note" ToolTip="Write an idea here. Drafts save automatically. Ctrl+Enter saves the note." />
-            <WrapPanel Margin="0,6,0,0">
-                <Button x:Name="AddNoteButton" Content="Save note" Click="AddNoteButton_Click" Margin="0,0,8,0" />
-                <Button x:Name="ScreenshotButton" Content="Take screenshot" Click="ScreenshotButton_Click" Margin="0,0,8,0"
-                        ToolTip="Drag to select a rectangle, then choose Save selected area. Escape cancels. Recording continues." />
-            </WrapPanel>
+        <StackPanel x:Name="Composer">
+            <TextBox x:Name="DraftBox" MinHeight="64" MaxHeight="110" TextWrapping="Wrap" AcceptsReturn="True" Tag="Write a private note…"
+                     VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Padding="12,10"
+                     TextChanged="DraftBox_TextChanged" PreviewKeyDown="DraftBox_PreviewKeyDown"
+                     AutomationProperties.Name="Personal note" ToolTip="Drafts save automatically. Press Ctrl+Enter to save the note." />
+            <DockPanel Margin="0,9,0,5">
+                <Button x:Name="AddNoteButton" Content="Save note" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"
+                        ToolTip="Save note (Ctrl+Enter)" Click="AddNoteButton_Click" MinHeight="35" Padding="14,6" />
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="ScreenshotButton" Click="ScreenshotButton_Click" Margin="0,0,7,0" Padding="10,6"
+                            MinHeight="35" ToolTip="Capture a screen region. Press Esc to cancel." AutomationProperties.Name="Take screenshot">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource CameraIcon}" Width="17" Height="17" />
+                            <TextBlock x:Name="ShotLabel" Text="Screenshot" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="AttachButton" Click="AttachButton_Click" Padding="10,6" MinHeight="35"
+                            ToolTip="Attach a copy of a document or image" AutomationProperties.Name="Attach file">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource AttachIcon}" Width="16" Height="16"/>
+                            <TextBlock x:Name="AttachLabel" Text="Attach" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
         </StackPanel>
-        <DockPanel Grid.Row="1" Margin="0,0,0,6">
-            <Button x:Name="OpenNotebookButton" DockPanel.Dock="Right" Content="Open notes file" Click="OpenNotebookButton_Click" Margin="8,0,0,0" />
-            <TextBlock x:Name="CaptureStatus" Text="Start a recording to add notes and screenshots." TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+        <DockPanel Grid.Row="1" Margin="0,2,0,8">
+            <Button x:Name="OpenNotebookButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}"
+                    AutomationProperties.Name="Open notes file" ToolTip="Export and open a Markdown notebook"
+                    Click="OpenNotebookButton_Click" Padding="7" MinHeight="30">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource OpenIcon}" Width="14" Height="14" />
+                    <TextBlock x:Name="NotebookLabel" Text="Open notebook" Margin="7,0,0,0"/>
+                </StackPanel>
+            </Button>
+            <TextBlock x:Name="CaptureStatus" Text="Notes stay on this computer." Style="{StaticResource Hint}" FontSize="12"
+                       TextTrimming="CharacterEllipsis" MaxHeight="42" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                       VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
         </DockPanel>
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" />
-                <ColumnDefinition Width="8" />
-                <ColumnDefinition Width="3*" />
+                <ColumnDefinition x:Name="ListColumn" Width="2*" />
+                <ColumnDefinition x:Name="DetailColumn" Width="3*" />
             </Grid.ColumnDefinitions>
-            <ListBox x:Name="CaptureList" DisplayMemberPath="Summary" SelectionChanged="CaptureList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
-            <Grid Grid.Column="2">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <TextBox x:Name="CapturePreview" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" BorderThickness="0" Padding="4" />
-                <WrapPanel Grid.Row="1" Margin="0,6,0,0">
-                    <Button x:Name="FindTranscriptButton" Content="Find in transcript" Click="FindTranscriptButton_Click" Margin="0,0,6,0" IsEnabled="False" />
-                    <Button x:Name="OpenImageButton" Content="Open screenshot" Click="OpenImageButton_Click" Visibility="Collapsed" />
-                </WrapPanel>
-            </Grid>
+            <ListBox x:Name="CaptureList" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch"
+                     SelectionChanged="CaptureList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     MouseDoubleClick="CaptureList_DoubleClick" PreviewKeyDown="CaptureList_KeyDown" AutomationProperties.Name="Saved notes and files"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Item" Padding="11,8" Margin="0,0,3,3" Background="Transparent" CornerRadius="9">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{StaticResource SoftBrush}"/></Trigger>
+                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="Background" Value="{StaticResource TintBrush}"/></Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel ToolTip="{Binding Text}">
+                            <DockPanel>
+                                <TextBlock Text="{Binding TimeLabel}" DockPanel.Dock="Right" Foreground="{StaticResource AccentBrush}" FontSize="12" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding Kind}" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding Caption}" Foreground="{StaticResource TextBrush}" FontSize="13" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <Border x:Name="Detail" Grid.Column="1" Background="{StaticResource SoftBrush}" CornerRadius="10" Margin="12,0,0,0" Padding="14,6">
+                <Grid>
+                    <TextBox x:Name="CapturePreview" Margin="0,32,0,0" Style="{StaticResource Reader}" Background="Transparent" FontSize="14"
+                         AutomationProperties.Name="Personal note text" />
+                <TextBlock x:Name="CaptureStamp" VerticalAlignment="Top" Margin="1,8,1,0" FontSize="12"
+                           Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" />
+                    <Image x:Name="ScreenshotPreview" Margin="0,32,0,4" Stretch="Uniform" Visibility="Collapsed" />
+                </Grid>
+            </Border>
         </Grid>
+        <DockPanel Grid.Row="3" Margin="0,5,0,0" x:Name="ItemActions" Visibility="Collapsed">
+            <Button x:Name="BackButton" Content="Read" DockPanel.Dock="Left" Click="BackButton_Click" Visibility="Collapsed"
+                    MinHeight="30" Padding="8,4" ToolTip="Read the selected item or return to the list" />
+            <Button x:Name="OpenImageButton" DockPanel.Dock="Right" Content="Open file" Padding="9,5" MinHeight="30"
+                    Click="OpenImageButton_Click" Visibility="Collapsed" />
+            <Button x:Name="FindTranscriptButton" Content="Find in transcript" ToolTip="Jump to this time in the transcript" HorizontalAlignment="Left"
+                    Style="{StaticResource SubtleButton}" Click="FindTranscriptButton_Click" IsEnabled="False" Padding="6,5" MinHeight="30" />
+        </DockPanel>
     </Grid>
 </UserControl>

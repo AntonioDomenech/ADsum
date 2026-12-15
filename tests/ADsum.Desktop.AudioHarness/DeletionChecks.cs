@@ -136,20 +136,31 @@ internal static class DeletionChecks
                 dialog.Close();
                 Assert(Directory.GetFiles(meeting).Length == 14, "opening/changing/cancelling the dialog deleted data");
 
-                var window = new ADsum.Desktop.MainWindow();
+                var window = new ADsum.Desktop.MainWindow(new MeetingLibraryService(library));
                 var update = typeof(ADsum.Desktop.MainWindow).GetMethod("UpdateLibrarySelectionState", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-                var deleteButton = (System.Windows.Controls.Button)window.FindName("LibraryDeleteButton");
-                update.Invoke(window, [item]);
+                var deleteButton = window.LibraryDeleteButton;
+                window.LibraryList.ItemsSource = new[] { item };
+                window.LibraryList.SelectedItem = item;
+                update.Invoke(window, null);
                 Assert(deleteButton.IsEnabled, "idle meeting cannot be deleted");
-                foreach (var fieldName in new[] { "_isRecorderBusy", "_compressionMigrationActive" })
+                foreach (var (fieldName, state) in new[] { ("_phase", "Recording"), ("_phase", "Saving"), ("_compressionMigrationActive", "true") })
                 {
                     var field = typeof(ADsum.Desktop.MainWindow).GetField(fieldName, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-                    field.SetValue(window, true);
-                    update.Invoke(window, [item]);
-                    Assert(!deleteButton.IsEnabled, "busy state permits deletion: " + fieldName);
-                    field.SetValue(window, false);
+                    var saved = field.GetValue(window);
+                    field.SetValue(window, field.FieldType.IsEnum ? Enum.Parse(field.FieldType, state) : bool.Parse(state));
+                    update.Invoke(window, null);
+                    Assert(!deleteButton.IsEnabled, "busy state permits deletion: " + state);
+                    field.SetValue(window, saved);
                 }
-                update.Invoke(window, [null]);
+                var frozen = item with { IsReadOnly = true };
+                window.LibraryList.ItemsSource = new[] { frozen };
+                window.LibraryList.SelectedItem = frozen;
+                update.Invoke(window, null);
+                Assert(!deleteButton.IsEnabled && !window.LibraryContinueNotesButton.IsEnabled &&
+                    !window.LibraryTranscribeButton.IsEnabled && !window.LibraryCreateNotesButton.IsEnabled,
+                    "earlier library permits a change");
+                window.LibraryList.SelectedItem = null;
+                update.Invoke(window, null);
                 Assert(!deleteButton.IsEnabled, "missing selection permits deletion");
                 window.Close();
                 Console.WriteLine("PASS deletion dialog: audio default, parts, copies, everything, empty selection, cancel, idle/busy/missing selection");

@@ -68,9 +68,46 @@ internal static class CaptureChecks
         Assert(!Directory.Exists(folder), "draft save recreated stale folder");
         var notebook = File.ReadAllText(SessionCaptureStore.ExportNotebook(renamed.SessionDirectory));
         Assert(notebook.Contains(text) && notebook.Contains(screenshot.ImageFile!) && notebook.Contains("transcription-") && notebook.Contains("Unfinished thought"), "notebook lost notes, links or draft");
+        var sourceFile = Path.Combine(root, "sample plan.txt");
+        File.WriteAllText(sourceFile, "Material for the test only.\n");
+        var attachment = SessionCaptureStore.SaveAttachmentAsync(renamed.SessionDirectory, sourceFile, TimeSpan.FromSeconds(80))
+            .GetAwaiter().GetResult();
+        var copyPath = Path.Combine(renamed.SessionDirectory, attachment.AttachmentFile!);
+        Assert(File.ReadAllText(copyPath) == File.ReadAllText(sourceFile), "attachment copy changed");
+        Assert(SessionCaptureStore.Load(renamed.SessionDirectory).Single(e => e.Id == attachment.Id) == attachment,
+            "could not load a saved attachment");
+        Assert(SessionCaptureStore.BuildNotebook(renamed.SessionDirectory).Contains($"({attachment.AttachmentFile})"),
+            "missing attachment link");
+        ExpectFailure(() => SessionCaptureStore.SaveAttachmentAsync(renamed.SessionDirectory, Path.Combine(root, "blocked.exe"), null)
+            .GetAwaiter().GetResult());
+        ExpectFailure(() => SessionCaptureStore.SaveNote(renamed.SessionDirectory, attachment with { AttachmentFile = "../outside.pdf" }));
+        Assert(MeetingDeletionService.Classify($"attachment-{attachment.Id}.unknown") == MeetingFileParts.None,
+            "an unknown file type was added to the personal notes delete plan");
+        var delete = new MeetingDeletionService(libraryRoot, []);
+        var plan = delete.Plan(renamed.SessionDirectory, MeetingFileParts.PersonalNotes, includeExportedCopies: false);
+        Assert(plan.Targets.Any(t => t.Path == copyPath) && plan.Targets.All(t => t.Path != sourceFile),
+            "attachment deletion scope includes the source or misses its copy");
+
         var meeting = new MeetingLibraryService(libraryRoot).GetMeetings().Single();
         Assert(!meeting.HasMinutes, "personal notes were mistaken for AI minutes");
         Assert(Directory.EnumerateFiles(renamed.SessionDirectory, "*.tmp").Count() == 0, "temporary capture files remain");
+
+        var firstTranscript = File.ReadAllText(renamed.TranscriptPath!);
+        var rerun = MeetingArtifactStore.SaveTranscript(renamed, "0:00 - 0:20  Speaker A: Different text.");
+        var revisions = new MeetingLibraryService(libraryRoot).GetMeetings().Single().TranscriptVersions;
+        Assert(revisions.Count == 2 && revisions.Any(v => v.DisplayName.Contains("v2")) &&
+            rerun.TranscriptPath != renamed.TranscriptPath && File.ReadAllText(renamed.TranscriptPath!) == firstTranscript,
+            "rerunning a model changed an existing transcript");
+        Assert(MeetingArtifactStore.TranscriptBody(firstTranscript) == "1:00 - 1:10  Speaker A: budget",
+            "file details exposed in transcript body");
+        var minutes1 = MeetingArtifactStore.SaveMinutes(rerun, "# First minutes");
+        var minutes2 = MeetingArtifactStore.SaveMinutes(minutes1, "# Updated minutes");
+        Assert(minutes2.MinutesPath != minutes1.MinutesPath && File.ReadAllText(minutes1.MinutesPath!).Trim() == "# First minutes",
+            "regenerating minutes overwrote previous minutes");
+        Assert(new MeetingLibraryService(libraryRoot).GetMeetings().Single().MinutesPath == minutes2.MinutesPath,
+            "library did not select the newest minutes");
+        Assert(!Directory.EnumerateFiles(renamed.SessionDirectory, "*.tmp").Any(), "temporary versions remain");
+        Console.WriteLine("PASS attachment copy, local links, safe deletion scope, repeat transcripts and minutes");
 
         var transcript = "# Transcript\n\n0:00 - 0:59  Speaker A: first\n1:00 - 1:40  Speaker B: second\n1:15:00 - 1:16:00  Speaker A: later";
         Assert(transcript[SessionCaptureStore.FindTranscriptPosition(transcript, 70)..].TrimStart().StartsWith("1:00"), "cloud timestamp lookup failed");

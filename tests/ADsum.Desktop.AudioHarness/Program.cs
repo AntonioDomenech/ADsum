@@ -18,6 +18,11 @@ Directory.CreateDirectory(root);
 
 try
 {
+    if (args.Length == 2 && args[0] is "--render" or "--render-playback")
+    {
+        VisualChecks.Run(root, Path.GetFullPath(args[1]), args[0] == "--render-playback");
+        return;
+    }
     if (args.Length == 1 && args[0].Equals("--deletion-ui", StringComparison.OrdinalIgnoreCase))
     {
         DeletionChecks.RunDialogChecks(root);
@@ -47,11 +52,15 @@ try
 
     RunCompatibilityChecks(root);
     RunLibraryDurationChecks(root);
-    RunCompressionAndTranscriptVersionChecks(root);
     RunDiarizedAlignmentChecks();
     await OpenAiTranscriptionChecks.RunAsync(root);
     CaptureChecks.Run(root);
     DeletionChecks.Run(root);
+
+    if (!args.Contains("--audio-only"))
+    {
+        RunCompressionAndTranscriptVersionChecks(root);
+    }
 }
 
 finally
@@ -103,6 +112,27 @@ void RunCompressionAndTranscriptVersionChecks(string directory)
     Assert(new FileInfo(compressedPath).Length == firstLength, "reusing the MP3 unexpectedly rewrote its content");
     Assert(Directory.GetFiles(meetingDirectory, "*.tmp.mp3").Length == 0,
         "compression left a temporary MP3 behind");
+
+    // Same folder, same duration, different content. A standalone command
+    // must not select a different meeting's audio for a cloud request.
+    var before = File.ReadAllBytes(compressedPath);
+    var other = Path.Combine(meetingDirectory, "another.wav");
+    WritePcm16Fixture(other, 16000, 1, 4.0, (frame, _, rate) =>
+        (float)(0.12 * Math.Sin(2 * Math.PI * 440 * frame / rate)));
+    var one = compression.PrepareFileAsync(originalPath).GetAwaiter().GetResult();
+    var two = compression.PrepareFileAsync(other).GetAwaiter().GetResult();
+    Assert(two != one && one != compressedPath && two != compressedPath &&
+        !File.ReadAllBytes(one).SequenceEqual(File.ReadAllBytes(two)), "independent audio files shared a cache");
+    Assert(compression.PrepareFileAsync(other).GetAwaiter().GetResult() == two, "standalone cache was not reused");
+    Assert(compression.PrepareFileAsync(compressedPath).GetAwaiter().GetResult() == compressedPath &&
+        File.ReadAllBytes(compressedPath).SequenceEqual(before), "source MP3 was changed");
+    Assert(!ADsum.Desktop.App.CanWriteResult(["--transcribe-file", other], other) &&
+        !ADsum.Desktop.App.CanWriteResult(["--minutes-file", other], other) &&
+        !ADsum.Desktop.App.CanWriteResult([], Path.Combine(AppPaths.PreviousRecordings, "result.json")) &&
+        !ADsum.Desktop.App.CanWriteResult([], Path.Combine(AppPaths.Recordings, "result.json")) &&
+        ADsum.Desktop.App.CanWriteResult([], Path.Combine(directory, "result.json")),
+        "result path guard failed");
+    Console.WriteLine("PASS standalone audio isolation, MP3 reuse and protected command outputs");
 
     var previousMock = Environment.GetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE");
     try
@@ -306,7 +336,14 @@ void RunCompatibilityChecks(string directory)
     LegacyMixWaveFiles(inputs, expectedPath);
     File.WriteAllBytes(staleFloatMixPath, new byte[] { 1, 2, 3 });
     File.WriteAllBytes(stalePendingWavePath, new byte[] { 4, 5, 6 });
-    MeetingRecorder.MixWaveFiles(inputs, actualPath);
+    var originals = new Dictionary<string, TrackMetrics>();
+    var measured = MeetingRecorder.MixWaveFiles(inputs, actualPath, originals);
+    Assert(originals.Count == 3, "missing or empty channel counted");
+    foreach (var path in new[] { microphonePath, systemPath, floatDevicePath })
+    {
+        Assert(originals[path] == MeetingRecorder.MeasureWaveFile(path), $"inline metrics changed for {path}");
+    }
+    Assert(measured == MeetingRecorder.MeasureWaveFile(actualPath), "inline final metrics changed");
 
     var expectedBytes = File.ReadAllBytes(expectedPath);
     var actualBytes = File.ReadAllBytes(actualPath);
@@ -350,7 +387,8 @@ void RunMemoryCheck(string directory, int minutes)
     });
 
     var stopwatch = Stopwatch.StartNew();
-    MeetingRecorder.MixWaveFiles(new[] { inputPath }, outputPath);
+    var originals = new Dictionary<string, TrackMetrics>();
+    var measured = MeetingRecorder.MixWaveFiles(new[] { inputPath }, outputPath, originals);
     stopwatch.Stop();
     stop.Cancel();
     sampler.GetAwaiter().GetResult();
@@ -359,6 +397,7 @@ void RunMemoryCheck(string directory, int minutes)
 
     var metrics = MeetingRecorder.MeasureWaveFile(outputPath);
     var expectedDuration = TimeSpan.FromMinutes(minutes);
+    Assert(metrics == measured && originals[inputPath].Duration == expectedDuration, "inline duration changed on long audio");
     Assert(Math.Abs((metrics.Duration - expectedDuration).TotalMilliseconds) < 1, "long output duration changed");
     Assert(metrics.Peak == 0 && metrics.Rms == 0, "silent fixture did not remain silent");
 

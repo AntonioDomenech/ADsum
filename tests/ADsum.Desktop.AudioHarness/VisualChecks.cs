@@ -1,0 +1,373 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using ADsum.Desktop;
+using ADsum.Desktop.Services;
+using NAudio.Wave;
+
+/// <summary>Render the actual controls off screen. No desktop capture, microphone or network.</summary>
+internal static class VisualChecks
+{
+    private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    internal static void Run(string root, string output, bool checkPlayback)
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcher.UnhandledException += (_, e) =>
+            {
+                error = e.Exception;
+                e.Handled = true;
+                dispatcher.BeginInvokeShutdown(DispatcherPriority.Send);
+            };
+            dispatcher.InvokeAsync(async () =>
+            {
+                try { await RenderAsync(root, output, checkPlayback); }
+                catch (Exception ex) { error = ex; }
+                finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
+            });
+            Dispatcher.Run();
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromSeconds(60))) throw new TimeoutException("WPF render timeout.");
+        if (error is not null) throw new InvalidOperationException("WPF check failed", error);
+    }
+
+    private static void ShowOffScreen(Window w, int width, int height)
+    {
+        w.ShowActivated = false;
+        w.ShowInTaskbar = false;
+        w.WindowStartupLocation = WindowStartupLocation.Manual;
+        w.Left = -24000;
+        w.Top = -23000;
+        w.Opacity = 0;
+        w.WindowStyle = WindowStyle.None;
+        w.ResizeMode = ResizeMode.NoResize;
+        w.Width = width;
+        w.Height = height;
+        w.Show();
+    }
+
+    private static async Task RenderAsync(string root, string output, bool checkPlayback)
+    {
+        Directory.CreateDirectory(output);
+        var library = Path.Combine(root, "Recordings");
+        var old = Path.Combine(root, "Originals");
+        var meeting = Path.Combine(library, "20261214-1030-studio-planning");
+        var transcript = """
+            0:00 - 0:08  Speaker A: Shall we start with the spring collection? I'd like to see the new colours in daylight.
+
+            0:08 - 0:18  Speaker B: The photographer can come on Friday. The samples should arrive at the studio on Thursday afternoon.
+
+            0:18 - 0:28  Speaker A: Perfect. Let's set aside the first hour for the portraits and then move to the courtyard.
+
+            0:28 - 0:35  Speaker B: I'll check the forecast and reserve the indoor space as a backup.
+            """;
+        foreach (var name in new[] { "20261214-1030-studio-planning", "20261213-0930-design-review", "20261211-1600-launch-checklist",
+            "20261210-1130-spring-collection", "20261209-1415-creative-team", "20261208-1000-website-updates", "20261207-0900-weekly-catch-up" })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(library, name)).FullName;
+            File.WriteAllText(Path.Combine(folder, "transcription-local-whisper-pyannote-sample.md"), transcript);
+            using var wave = new WaveFileWriter(Path.Combine(folder, "recording.wav"), new WaveFormat(16000, 16, 1));
+            wave.Write(new byte[32000 * 35], 0, 32000 * 35);
+        }
+        var previous = Directory.CreateDirectory(Path.Combine(old, "20260101-0900-synthetic-archive")).FullName;
+        var note = Path.Combine(previous, "transcription.md");
+        File.WriteAllText(note, new string('a', 150000) + "\n2:01 - 2:05  Speaker A: Needle beyond the first page.");
+        var original = File.GetLastWriteTimeUtc(note);
+        File.WriteAllText(Path.Combine(meeting, "meeting-minutes.md"), "# Studio schedule\n\nFriday at 9 am. Bring the spring samples.");
+        File.WriteAllText(Path.Combine(meeting, "transcription-live-draft.md"), "[00:00:00] Shall we start with the spring collection?");
+        File.SetLastWriteTimeUtc(Path.Combine(meeting, "transcription-live-draft.md"), DateTime.UtcNow.AddMinutes(-3));
+        var origin = new DateTimeOffset(2026, 12, 14, 10, 30, 0, TimeSpan.Zero);
+        foreach (var (time, text) in new[] { (3, "Compare the swatches by the window."), (12, "Confirm delivery on Thursday afternoon."),
+            (24, "Reserve the courtyard for Friday and check the weather forecast the day before.") })
+            SessionCaptureStore.SaveNote(meeting, SessionCapture.Create(text, TimeSpan.FromSeconds(time)) with { CreatedAt = origin.AddSeconds(time) });
+        var settings = new SettingsStore(Path.Combine(root, "settings.json"));
+        var ephemeral = Guid.NewGuid().ToString("N");
+        settings.SaveOpenAiKey(ephemeral);
+        if (settings.LiveTranscription || settings.OpenAiKey != ephemeral ||
+            File.ReadAllText(Path.Combine(root, "settings.json")).Contains(ephemeral))
+            throw new Exception("Test key not protected or live enabled without consent.");
+        settings.SetCaptionDelay("minimal");
+        settings.SaveGeneralSettings(TranscriptionModelCatalog.HybridId, ["Meetings", "Meetings", "NORTHWIND"]);
+        var reopened = new SettingsStore(Path.Combine(root, "settings.json"));
+        if (reopened.CaptionDelay != "minimal" || reopened.SelectedTranscriptionModel.Id != TranscriptionModelCatalog.HybridId ||
+            reopened.GeneralTerms.Count != 2 || reopened.LiveTranscription || reopened.OpenAiKey != ephemeral)
+            throw new Exception("Protected settings did not survive a new instance.");
+        settings.SaveOpenAiKey(null);
+        settings.SetCaptionDelay("low");
+        settings.SaveGeneralSettings(TranscriptionModelCatalog.LocalWhisperPyannoteId, []);
+        Console.WriteLine("PASS disposable DPAPI key, opt-in and saved model, spelling and caption settings");
+        var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.InitializeComponent();
+        var w = new MainWindow(new MeetingLibraryService(library),
+            new SettingsStore(Path.Combine(root, "settings.json")), new MeetingLibraryService(old, true));
+        ShowOffScreen(w, 1220, 820);
+        object? Call(string method, params object?[] values) => typeof(MainWindow).GetMethod(method, Instance)!.Invoke(w, values);
+        FieldInfo Field(string name) => typeof(MainWindow).GetField(name, Instance)!;
+        void SetPhase(string name) => Field("_phase").SetValue(w, Enum.Parse(Field("_phase").FieldType, name));
+
+        async Task Shot(string name, Window? target = null, double scale = 1)
+        {
+            var window = target ?? w;
+            await Task.Delay(80);
+            await window.Dispatcher.InvokeAsync(() => window.UpdateLayout(), DispatcherPriority.ApplicationIdle);
+            var view = (FrameworkElement)window.Content;
+            var bounds = new Rect(0, 0, view.ActualWidth, view.ActualHeight);
+            var visual = new DrawingVisual();
+            using (var ctx = visual.RenderOpen())
+            {
+                ctx.DrawRectangle(window.Background, null, bounds);
+                ctx.DrawRectangle(new VisualBrush(view) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left,
+                    AlignmentY = AlignmentY.Top, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds }, null, bounds);
+            }
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * scale), (int)Math.Ceiling(bounds.Height * scale),
+                96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.Combine(output, name + ".png"));
+            encoder.Save(file);
+            Console.WriteLine($"PASS {name} {bitmap.PixelWidth}x{bitmap.PixelHeight}");
+        }
+
+        for (var i = 0; i < 200 && (!(bool)Field("_ready").GetValue(w)! || (bool)Field("_refreshingDevices").GetValue(w)!); i++)
+            await Task.Delay(20);
+        if (!(bool)Field("_ready").GetValue(w)!) throw new InvalidOperationException("Startup failed.");
+        // Never render machine-specific endpoint or profile details in screenshots.
+        w.MicrophoneCombo.ItemsSource = new[] { new AudioDeviceInfo("test-mic", "Microphone array (default)", true, null) };
+        w.OutputCombo.ItemsSource = new[] { new AudioDeviceInfo("test-output", "Speakers (default)", true, null) };
+        w.MicrophoneCombo.SelectedIndex = w.OutputCombo.SelectedIndex = 0;
+        w.DeviceStatus.Text = "";
+        Field("_hasKey").SetValue(w, false);
+        Call("UpdateKeyState");
+        Call("UpdateLivePane");
+        Call("UpdateUiState");
+        if (!w.RecordButton.IsEnabled || w.LiveToggle.IsChecked == true) throw new Exception("Unsafe initial recording state.");
+        await Shot("Record");
+        w.Width = 860; w.Height = 570;
+        await Shot("Compact");
+        w.MinWidth = 720; w.MinHeight = 440;
+        w.Width = 760; w.Height = 460;
+        await Shot("Scaled", scale: 1.5);
+        var corner = w.LiveExplanation.TranslatePoint(
+            new Point(w.LiveExplanation.ActualWidth, w.LiveExplanation.ActualHeight), w);
+        if (corner.Y > w.ActualHeight || corner.X > w.ActualWidth || w.AppWorkspace.ActualHeight < 568)
+            throw new Exception("Scaled desktop cropped the live consent panel.");
+        w.Width = 1220; w.Height = 820;
+        w.MainTabs.SelectedIndex = 1;
+        await WaitForPreview();
+        if (w.LibraryTurns.Visibility != Visibility.Visible || w.LibraryTurns.Items.Count != 4)
+            throw new Exception("Speaker transcript view missing.");
+        await Shot("Library");
+        if (checkPlayback)
+        {
+            // The test WAV above contains only zeros. Never touch system volume.
+            static Button? Timestamp(DependencyObject? element)
+            {
+                if (element is null) return null;
+                if (element is Button button) return button;
+                for (var index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++)
+                    if (Timestamp(VisualTreeHelper.GetChild(element, index)) is { } found) return found;
+                return null;
+            }
+            var stamp = Timestamp(w.LibraryTurns.ItemContainerGenerator.ContainerFromIndex(2));
+            if (stamp?.IsEnabled != true) throw new Exception("Test playback button unavailable.");
+            stamp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(350);
+            if (w.LibraryPlayer.Content is not PlaybackBar bar || bar.Position.Value is < 18 or > 20)
+                throw new Exception("Turn did not start silent playback at the expected time.");
+            bar.Toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            bar.Position.Value = 20;
+            await Shot("Playback");
+            if (w.LibraryTurns.SelectedIndex != 2) throw new Exception("Playing turn not highlighted.");
+            if (bar.CurrentTime.Text != "0:20") throw new Exception("Seeking in a paused recording failed.");
+            bar.Toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(400);
+            if (bar.Position.Value <= 20) throw new Exception("Resume failed.");
+            w.LibraryList.SelectedIndex = 1;
+            if (bar.FilePath is not null || w.LibraryPlayer.Content is not null)
+                throw new Exception("Switching meetings left playback active.");
+            using (File.Open(Path.Combine(meeting, "recording.wav"), FileMode.Open, FileAccess.Read, FileShare.None)) { }
+            w.LibraryList.SelectedIndex = 0;
+            await WaitForPreview();
+            await Task.Delay(70);
+            Console.WriteLine("PASS silent Windows playback, speaker time links, pause, seek, resume and file release");
+        }
+        w.LibraryTranscriptVersionCombo.SelectedIndex = 1;
+        await WaitForPreview();
+        if (w.LibraryTurns.Items.Count != 1 || TranscriptSearch.TimeForTurn(w.LibraryTurns.Items[0]) != TimeSpan.Zero ||
+            w.LibraryFind.Document.Contains("Speaker")) throw new Exception("Live draft times or speaker labels changed.");
+        w.LibraryTranscriptVersionCombo.SelectedIndex = 0;
+        await WaitForPreview();
+        await Task.Delay(70);
+        // Exercise the same PNG and attachment stores with a synthetic WPF
+        // region. This test never reads the desktop or opens a user file.
+        var bounds = new Rect(0, 0, w.LibraryTurns.ActualWidth, Math.Min(w.LibraryTurns.ActualHeight, 270));
+        var visual = new DrawingVisual();
+        using (var ctx = visual.RenderOpen())
+        {
+            ctx.DrawRectangle(Brushes.White, null, bounds);
+            ctx.DrawRectangle(new VisualBrush(w.LibraryTurns)
+                { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds }, null, bounds);
+        }
+        var preview = new RenderTargetBitmap((int)bounds.Width, (int)bounds.Height, 96, 96, PixelFormats.Pbgra32);
+        preview.Render(visual);
+        var fixture = Path.Combine(root, "Studio schedule.txt");
+        File.WriteAllText(fixture, "Reserve the courtyard on Friday.");
+        var file = await SessionCaptureStore.SaveAttachmentAsync(meeting, fixture, TimeSpan.FromSeconds(15));
+        var shot = SessionCaptureStore.SaveScreenshot(meeting, preview, TimeSpan.FromSeconds(20));
+        var deletion = new DeleteRecordingDialog((MeetingLibraryItem)w.LibraryList.SelectedItem,
+            new MeetingDeletionService(library, []));
+        if (deletion.Plan?.Targets.Count != 1 || !deletion.PathsText.Text.EndsWith("recording.wav"))
+            throw new Exception("Incorrect default deletion scope.");
+        // Display a portable example path, never the tester's profile name.
+        deletion.PathsText.Text = deletion.PathsText.Text.Replace(library, @"%LOCALAPPDATA%\ADsum5\Recordings");
+        ShowOffScreen(deletion, 680, 710);
+        await Shot("Delete", deletion);
+        deletion.Close();
+        w.LibraryFind.SwitchView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (w.LibraryTranscriptBox.Visibility != Visibility.Visible || !w.LibraryTranscriptBox.Text.Contains("Speaker B:"))
+            throw new Exception("Selectable transcript view failed.");
+        w.LibraryFind.SwitchView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        w.SessionNameBox.Text = "Next meeting";
+        w.LibraryTabs.SelectedIndex = 2;
+        var notebook = (CapturePanel)w.LibraryCaptureHost.Content;
+        notebook.CaptureList.SelectedItem = notebook.CaptureList.Items.Cast<SessionCapture>().Single(e => e.Id == shot.Id);
+        if (notebook.ScreenshotPreview.Source is null || notebook.OpenImageButton.Visibility != Visibility.Visible)
+            throw new Exception("Screenshot preview missing.");
+        await Shot("Notes");
+        notebook.FindTranscriptButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (w.LibraryTabs.SelectedIndex != 0 || w.LibraryTurns.SelectedIndex != 2)
+            throw new Exception("Screenshot did not select the correct turn.");
+        w.LibraryTabs.SelectedIndex = 2;
+        notebook.CaptureList.SelectedItem = notebook.CaptureList.Items.Cast<SessionCapture>().Single(e => e.Id == file.Id);
+        if (notebook.OpenImageButton.Visibility != Visibility.Visible || !notebook.CapturePreview.Text.Contains("Studio schedule.txt"))
+            throw new Exception("Attachment could not be reviewed.");
+        Console.WriteLine("PASS saved screenshot, preview, attachment and transcript jump");
+        w.LibraryContinueNotesButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (w.SessionNameBox.Text != "Next meeting" || w.ReviewTurns.Items.Count != 4)
+            throw new Exception("The next title or the previous transcript was lost.");
+        w.SessionNameBox.Clear();
+        var editor = (CapturePanel)w.ReviewCaptureHost.Content;
+        editor.CaptureList.SelectedIndex = 2;
+        await Shot("Edit-notes");
+        w.ReviewTabs.SelectedIndex = 0;
+        await Shot("Review");
+        w.MainTabs.SelectedIndex = 1;
+        w.LibrarySource.SelectedIndex = 1;
+        await WaitForPreview();
+        if (w.LibraryDeleteButton.IsEnabled || w.LibraryTranscribeButton.IsEnabled || w.LibraryCreateNotesButton.IsEnabled ||
+            w.LibraryContinueNotesButton.IsEnabled || w.ReadOnlyBanner.Visibility != Visibility.Visible)
+            throw new Exception("Earlier meeting is writable.");
+        w.LibraryFind.Query.Text = "needle";
+        await Task.Delay(60);
+        if (!w.LibraryTranscriptBox.SelectedText.Equals("Needle", StringComparison.Ordinal)) throw new Exception("Long transcript search failed.");
+        if (File.GetLastWriteTimeUtc(note) != original || Directory.GetFiles(previous).Length != 1)
+            throw new Exception("Read-only profile changed.");
+        Console.WriteLine("PASS read-only library and search beyond 128 KiB");
+        w.LibrarySource.SelectedIndex = 0;
+        await WaitForPreview();
+        w.LibraryFind.Query.Text = "studio";
+        if (w.LibraryTurns.Visibility != Visibility.Collapsed || w.LibraryTranscriptBox.SelectedText != "studio")
+            throw new Exception("Search needs to switch to selectable text.");
+        await Shot("Search");
+        w.LibraryFind.Query.Clear();
+        if (w.LibraryTurns.Visibility != Visibility.Visible) throw new Exception("Turns did not return after search.");
+        Console.WriteLine("PASS speaker turns, text view, search, and title preservation");
+        w.Width = 860; w.Height = 570;
+        await Shot("Library-compact", scale: 1.5);
+        w.Width = 1220; w.Height = 820;
+        w.MainTabs.SelectedIndex = 2;
+        await Shot("General");
+        w.GeneralModelCombo.SelectedItem = TranscriptionModelCatalog.Resolve(TranscriptionModelCatalog.HybridId);
+        w.Width = 860; w.Height = 570;
+        await Shot("General-compact", scale: 1.25);
+        w.GeneralModelCombo.SelectedItem = TranscriptionModelCatalog.Default;
+        w.Width = 1220; w.Height = 820;
+
+        w.MainTabs.SelectedIndex = 0;
+        w.LiveToggle.IsChecked = true;
+        SetPhase("Recording");
+        Call("BeginSessionDisplay");
+        Call("EditMeeting", meeting, true);
+        Call("UpdateUiState");
+        w.ElapsedText.Text = "00:00:35";
+        w.MicLevelBar.Value = 0.72;
+        w.SystemLevelBar.Value = 0.47;
+        w.LiveState.Text = "Live";
+        w.PrivacyText.Text = "Sending audio to OpenAI · API charges apply · Saved locally";
+        w.LiveEmpty.Visibility = Visibility.Collapsed;
+        w.LiveList.Visibility = w.CopyLiveButton.Visibility = Visibility.Visible;
+        var lines = (ObservableCollection<LiveLine>)Field("_liveLines").GetValue(w)!;
+        foreach (var text in transcript.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            lines.Add(new LiveLine(TimeSpan.FromSeconds(lines.Count * 9), text[(text.IndexOf(": ", StringComparison.Ordinal) + 2)..], lines.Count != 3));
+        var random = new Random(7);
+        for (var i = 0; i < 160; i++) w.Signal.Push((.07 + .8 * Math.Pow(Math.Sin(i / 10.0), 2)) * (.15 + random.NextDouble() * .85));
+        await Shot("Recording");
+        editor.BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (editor.Detail.Visibility != Visibility.Visible) throw new Exception("Compact notes cannot be reviewed.");
+        editor.BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (editor.CaptureList.Visibility != Visibility.Visible) throw new Exception("Cannot return to the compact list.");
+        var captions = new CaptionsWindow(w, () => { });
+        if (!captions.Topmost || captions.ResizeMode != ResizeMode.CanResize) throw new Exception("Caption window style changed.");
+        captions.Topmost = false;
+        ShowOffScreen(captions, 620, 280);
+        captions.Update(new LiveStatus(LivePhase.Listening, "Listening"), lines);
+        await Shot("Captions", captions);
+        w.Width = 860; w.Height = 570;
+        await Shot("Recording-compact", scale: 1.25);
+        var timer = (DispatcherTimer)Field("_timer").GetValue(w)!;
+        w.WindowState = WindowState.Minimized;
+        Call("SetDisplayCadence");
+        if (timer.IsEnabled) throw new Exception("Hidden recorder still draws meters.");
+        Field("_captions").SetValue(w, captions);
+        Call("SetDisplayCadence");
+        if (!timer.IsEnabled || timer.Interval.TotalMilliseconds > 120)
+            throw new Exception("Minimizing the recorder stopped floating captions.");
+        Field("_captions").SetValue(w, null);
+        captions.Close();
+        w.WindowState = WindowState.Normal;
+        Call("SetDisplayCadence");
+        if (!timer.IsEnabled) throw new Exception("Recorder did not restart meters when restored.");
+        SetPhase("Idle");
+        Call("SetDisplayCadence");
+        if (timer.IsEnabled) throw new Exception("Idle recorder should not draw frames.");
+        Console.WriteLine("PASS minimized recorder sleeps, floating captions update and restored meters resume");
+
+        var item = new MeetingLibraryService(library).GetMeetings().Single(m => m.DirectoryPath == meeting);
+        var source = (RecordingResult)typeof(MainWindow).GetMethod("SourceFor",
+            BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [item, item.TranscriptPath])!;
+        var encode = new TaskCompletionSource<RecordingResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Func<IProgress<string>, Task<RecordingResult>> wait = _ => encode.Task;
+        var saving = (Task)Call("RunMeetingJobAsync", source, "Preparing MP3", wait,
+            (Action<RecordingResult>)(_ => { }), "Recording saved")!;
+        var closing = new System.ComponentModel.CancelEventArgs();
+        Call("OnClosing", closing);
+        if (saving.IsCompleted || !closing.Cancel || Field("_closeAfterSave").GetValue(w) is not true)
+            throw new Exception("Closing could interrupt an unfinished background MP3.");
+        encode.SetResult(source);
+        await saving;
+        Console.WriteLine("PASS close waits for completion of automatic MP3 processing");
+        w.Close();
+        app.Shutdown();
+
+        async Task WaitForPreview()
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                await Task.Delay(20);
+                if (Field("_libraryScan").GetValue(w) is null && Field("_previewRead").GetValue(w) is null && w.LibraryList.SelectedItem is not null) return;
+            }
+            throw new Exception("Library never finished loading.");
+        }
+    }
+}

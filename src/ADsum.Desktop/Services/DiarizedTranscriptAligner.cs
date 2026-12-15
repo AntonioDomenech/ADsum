@@ -308,6 +308,24 @@ public static partial class DiarizedTranscriptAligner
         }
     }
 
+    internal static bool HasSharedWordsInEveryTurn(
+        IReadOnlyList<DiarizedTextSegment> original, IReadOnlyList<DiarizedTextSegment> aligned)
+    {
+        if (original.Count != aligned.Count) return false;
+        for (var index = 0; index < original.Count; index++)
+        {
+            var first = original[index].Text;
+            var second = aligned[index].Text;
+            if (first.Equals(second, StringComparison.OrdinalIgnoreCase)) continue;
+            var source = Tokenize(first).Select(token => token.Normalized).Where(word => word.Length > 0).ToHashSet();
+            var other = Tokenize(second).Select(token => token.Normalized).Where(word => word.Length > 0).ToHashSet();
+            var larger = Math.Max(source.Count, other.Count);
+            source.IntersectWith(other);
+            if (source.Count == 0 || source.Count * 3 < larger) return false;
+        }
+        return true;
+    }
+
     private static IReadOnlyList<WordToken> Tokenize(string text) => WhitespaceToken()
         .Matches(text)
         .Select(match => new WordToken(match.Value, Normalize(match.Value)))

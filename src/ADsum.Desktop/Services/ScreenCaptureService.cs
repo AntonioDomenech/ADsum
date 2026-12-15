@@ -20,8 +20,12 @@ public static class ScreenCaptureService
         IsSelecting = true;
         var windows = new List<Window>();
         var previousState = owner.WindowState;
+        // Floating captions intentionally have no owner. Hide them as well
+        // so the user's selected region cannot include the meeting overlay.
+        var captions = Application.Current.Windows.OfType<CaptionsWindow>().Where(window => window.IsVisible).ToArray();
         try
         {
+            foreach (var caption in captions) caption.Hide();
             owner.Hide();
             await Task.Delay(200);
             var screens = new List<NativeRect>();
@@ -44,11 +48,16 @@ public static class ScreenCaptureService
         }
         finally
         {
-            foreach (var window in windows) window.Close();
-            owner.Show();
-            owner.WindowState = previousState;
-            owner.Activate();
-            IsSelecting = false;
+            try
+            {
+                foreach (var window in windows) window.Close();
+                owner.Show();
+                owner.WindowState = previousState;
+                foreach (var caption in captions)
+                    if (Application.Current.Windows.OfType<CaptionsWindow>().Contains(caption)) caption.Show();
+                owner.Activate();
+            }
+            finally { IsSelecting = false; }
         }
     }
 
@@ -84,7 +93,7 @@ public static class ScreenCaptureService
         private readonly Button _save = new()
         {
             Content = "Save selected area", IsEnabled = false, MinWidth = 156,
-            Background = new SolidColorBrush(Color.FromRgb(8, 127, 140)), Foreground = Brushes.White,
+            Background = new SolidColorBrush(Color.FromRgb(91, 69, 220)), Foreground = Brushes.White,
             Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Arrow
         };
         private Point? _start;

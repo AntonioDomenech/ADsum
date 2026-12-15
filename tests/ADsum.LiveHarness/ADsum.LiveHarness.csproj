@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Services>../../src/ADsum.Desktop/Services</Services>
+  </PropertyGroup>
+  <!-- Compile the production streaming and storage code without the WPF host
+       so these offline tests also run on non-Windows build machines. -->
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.3.0" />
+    <Compile Include="$(Services)/Live/*.cs" Link="Live/%(Filename)%(Extension)" />
+    <Compile Include="$(Services)/OpenAiRequestException.cs" Link="Services/OpenAiRequestException.cs" />
+    <Compile Include="$(Services)/AppPaths.cs;$(Services)/MeetingLibrary*.cs;$(Services)/MeetingTopicFallback.cs;$(Services)/MeetingArtifactStore.cs;$(Services)/MeetingTextFile.cs;$(Services)/AudioCompressionService.cs;$(Services)/RecordingResult.cs;$(Services)/TranscriptVersion.cs;$(Services)/TranscriptionModelOption.cs" Link="Services/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

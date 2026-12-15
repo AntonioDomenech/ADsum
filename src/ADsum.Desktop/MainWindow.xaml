@@ -2,341 +2,719 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ADsum.Desktop"
-        Title="ADsum" Height="860" Width="1180" MinHeight="720" MinWidth="980"
-        WindowStartupLocation="CenterScreen"
-        Background="{StaticResource AppBackgroundBrush}">
-    <Grid Margin="16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="72" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <DockPanel Grid.Row="0">
-            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                <TextBlock Text="ADsum v4.1.0" Foreground="{StaticResource AccentBrush}" FontSize="12" FontWeight="Bold" />
-                <TextBlock Text="Meeting Recorder" FontSize="28" FontWeight="Bold" />
-            </StackPanel>
-            <Border DockPanel.Dock="Right" Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                    CornerRadius="18" Padding="18,8" VerticalAlignment="Center">
-                <TextBlock x:Name="StateText" Text="Idle" FontWeight="Bold" Foreground="{StaticResource MutedBrush}" />
-            </Border>
-        </DockPanel>
-
-        <TabControl x:Name="MainTabs" Grid.Row="1" SelectionChanged="MainTabs_SelectionChanged">
-            <TabItem Header="Record">
-        <Grid Margin="0,8,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="310" />
-                <ColumnDefinition Width="18" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <Border Grid.Column="0" Style="{StaticResource Panel}">
-                <StackPanel>
-                    <TextBlock Text="Meeting topic (optional)" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" />
-                    <TextBox x:Name="SessionNameBox" Margin="0,5,0,12" MinHeight="38" Padding="8"
-                             ToolTip="Leave this blank and ADsum will name the meeting from its transcript." />
-
-                    <TextBlock Text="Transcription model" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" />
-                    <ComboBox x:Name="RecordModelCombo" Margin="0,7,0,5" MinHeight="38"
-                              SelectionChanged="TranscriptionModelCombo_SelectionChanged" />
-                    <TextBlock x:Name="RecordModelDescription" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
-                               FontSize="12" MaxHeight="60" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Margin="0,0,0,12" />
-
-                    <TextBlock Text="Microphone" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" />
-                    <ComboBox x:Name="MicrophoneCombo" DisplayMemberPath="Name" SelectedValuePath="Id" Margin="0,7,0,4" MinHeight="38" />
-                    <TextBlock x:Name="MicrophoneWarningText" Foreground="#9A6700" TextWrapping="Wrap" FontSize="12" MaxHeight="32" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-
-                    <TextBlock Text="System audio" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" />
-                    <ComboBox x:Name="OutputCombo" DisplayMemberPath="Name" SelectedValuePath="Id" Margin="0,7,0,4" MinHeight="38" />
-                    <TextBlock x:Name="OutputWarningText" Foreground="#9A6700" TextWrapping="Wrap" FontSize="12" MaxHeight="32" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-
-                    <Grid Margin="0,12,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="10" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Button x:Name="RefreshButton" Grid.Column="0" Grid.Row="0" Content="Refresh" Click="RefreshButton_Click" />
-                        <Button x:Name="TestButton" Grid.Column="2" Grid.Row="0" Content="Test 6 s" Click="TestButton_Click" />
-                        <Button x:Name="RecordButton" Grid.Column="0" Grid.Row="2" Content="Record" Style="{StaticResource PrimaryButton}" Click="RecordButton_Click" />
-                        <Button x:Name="StopButton" Grid.Column="2" Grid.Row="2" Content="Stop" Style="{StaticResource DangerButton}" Click="StopButton_Click" IsEnabled="False" />
-                    </Grid>
-
-
-                </StackPanel>
-            </Border>
-
-            <Grid Grid.Column="2">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="98" />
-                    <RowDefinition Height="12" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="12" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <Border Grid.Row="0" Style="{StaticResource Panel}">
-                    <StackPanel>
-                        <DockPanel Margin="0,0,0,4" LastChildFill="False">
-                            <TextBlock Text="Levels" FontSize="18" FontWeight="Bold" DockPanel.Dock="Left" />
-                            <TextBlock x:Name="ElapsedText" Text="00:00" Foreground="{StaticResource MutedBrush}" FontWeight="Bold" DockPanel.Dock="Right" />
-                        </DockPanel>
+        xmlns:design="clr-namespace:ADsum.Desktop.Design"
+        Title="ADsum 5" Width="1220" Height="856" MinWidth="860" MinHeight="570"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource AppBackgroundBrush}"
+        FontFamily="{StaticResource BrandFont}" Foreground="{StaticResource TextBrush}" FontSize="14"
+        TextOptions.TextRenderingMode="Grayscale" UseLayoutRounding="True" FocusVisualStyle="{x:Null}">
+    <Window.Resources>
+        <Style x:Key="MeetingRow" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Row" Background="Transparent" CornerRadius="10" Margin="0,2" Padding="14,12">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource SoftBrush}" /></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource TintBrush}" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SpeakerTurns" TargetType="ListBox">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0,6,0,0" />
+            <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Row" Background="Transparent" CornerRadius="9" Padding="6,9,10,9">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource SoftBrush}"/></Trigger>
+                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{StaticResource TintBrush}"/></Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
                         <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="82" />
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="68"/>
+                                <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="22" />
-                                <RowDefinition Height="22" />
-                            </Grid.RowDefinitions>
-                            <TextBlock Grid.Row="0" Text="Mic" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <ProgressBar x:Name="MicLevelBar" Grid.Column="1" Grid.Row="0" Height="14" Maximum="1" />
-                            <TextBlock Grid.Row="1" Text="System" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <ProgressBar x:Name="SystemLevelBar" Grid.Column="1" Grid.Row="1" Height="14" Maximum="1" />
-                        </Grid>
-                    </StackPanel>
-                </Border>
-
-                <Border Grid.Row="2" Style="{StaticResource Panel}">
-                    <StackPanel>
-                            <WrapPanel>
-                                <Button x:Name="OpenFolderButton" Content="Open folder" MinWidth="112" Margin="0,0,8,0" Click="OpenFolderButton_Click" IsEnabled="False" />
-                                <Button x:Name="OpenRecordingButton" Content="Open audio" MinWidth="96" Margin="0,0,8,0" Click="OpenRecordingButton_Click" IsEnabled="False" />
-                                <Button x:Name="TranscribeButton" Content="Transcribe" ToolTip="Transcribe with the selected model" MinWidth="100" Margin="0,0,8,0" Click="TranscribeButton_Click" IsEnabled="False" />
-                                <Button x:Name="CreateNotesButton" Content="Create minutes" MinWidth="116" Click="CreateNotesButton_Click" IsEnabled="False" />
-                            </WrapPanel>
-                    </StackPanel>
-                </Border>
-
-                <Border Grid.Row="4" Style="{StaticResource Panel}">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <DockPanel Grid.Row="0" Margin="0,0,0,14">
-                            <DockPanel.Style>
-                                <Style TargetType="DockPanel">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding SelectedIndex, ElementName=RecordReviewTabs}" Value="0">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </DockPanel.Style>
-                            <TextBlock Text="Review" FontSize="18" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                <Button x:Name="OpenMinutesButton" Content="Open minutes" MinWidth="112" Margin="0,0,8,0" Click="OpenMinutesButton_Click" IsEnabled="False" />
-                                <Button x:Name="OpenTranscriptButton" Content="Open transcript" MinWidth="126" Margin="0,0,12,0" Click="OpenTranscriptButton_Click" IsEnabled="False" />
-                                <TextBlock x:Name="TranscriptStateText" Text="Ready" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="{Binding At}" Style="{StaticResource SubtleButton}" FontSize="13" FontWeight="Normal"
+                                    Foreground="{StaticResource MutedBrush}" Padding="0" MinHeight="19" Click="PlayTurn_Click"
+                                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                                    IsEnabled="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                    ToolTip="{Binding Range, StringFormat='Play recording from this turn ({0})'}"
+                                    AutomationProperties.Name="{Binding At, StringFormat='Play from {0}'}"/>
+                            <StackPanel Grid.Column="1">
+                                <StackPanel Orientation="Horizontal" Visibility="{Binding LabelVisibility}">
+                                    <Ellipse Width="7" Height="7" Fill="{Binding Ink}" Margin="0,0,7,0"/>
+                                    <TextBlock Text="{Binding Speaker}" FontWeight="SemiBold" Foreground="{Binding Ink}" FontSize="14"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding Body}" FontSize="15" Foreground="{StaticResource TextBrush}"
+                                           TextWrapping="Wrap" LineHeight="22" Margin="0,4,0,0"/>
                             </StackPanel>
-                        </DockPanel>
-                        <TabControl x:Name="RecordReviewTabs" Grid.Row="1">
-                            <TabItem Header="Notes &amp; screenshots">
-                                <local:CapturePanel x:Name="RecordCapturePanel" />
-                            </TabItem>
-                            <TabItem Header="Minutes">
-                                <TextBox x:Name="MinutesBox" Text="Create a transcript, then create notes." TextWrapping="Wrap"
-                                         AcceptsReturn="True" IsReadOnly="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" BorderThickness="0"
-                                         Background="Transparent" FontSize="14" Padding="8" />
-                            </TabItem>
-                            <TabItem Header="Transcript">
-                                <TextBox x:Name="TranscriptBox" Text="Record audio, then create a transcript." TextWrapping="Wrap"
-                                         AcceptsReturn="True" IsReadOnly="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" BorderThickness="0"
-                                         Background="Transparent" FontSize="14" Padding="8" />
-                            </TabItem>
-                            <TabItem Header="Details">
-                                <TextBlock x:Name="ResultText" Text="No recording yet." Margin="8" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
-                            </TabItem>
-                        </TabControl>
+                        </Grid>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Border SizeChanged="Viewport_SizeChanged">
+    <Grid x:Name="AppWorkspace">
+        <TabControl x:Name="MainTabs" Style="{StaticResource Navigation}" Padding="28,24,28,26"
+                    SelectionChanged="MainTabs_SelectionChanged">
+            <TabItem Header="Record">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="ConsoleRow" Height="148" />
+                        <RowDefinition x:Name="ConsoleGap" Height="20" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Background="{StaticResource ConsoleGradient}" CornerRadius="19">
+                        <Grid Margin="34,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" TextElement.Foreground="#C9C9EE" Margin="1,0,0,4">
+                                    <Path Data="{StaticResource TimerIcon}" Style="{StaticResource LeadIcon}" Width="15" Height="15" />
+                                    <TextBlock x:Name="TimeCaption" Text="Elapsed time" FontSize="14" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <TextBlock x:Name="ElapsedText" Text="00:00:00" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"
+                                           FontSize="45" Foreground="White" LineHeight="54" LineStackingStrategy="BlockLineHeight" />
+                            </StackPanel>
+                            <design:Waveform x:Name="Signal" Grid.Column="1" Margin="38,17" MaxHeight="110" />
+                            <Button x:Name="RecordButton" Grid.Column="2" Style="{StaticResource Transport}" Click="RecordButton_Click"
+                                    IsEnabled="False" AutomationProperties.Name="Start recording">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Fill="#EF405E" Width="15" Height="15" Margin="0,0,12,0" />
+                                    <TextBlock x:Name="RecordCaption" Text="Start recording" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="StopButton" Grid.Column="2" Style="{StaticResource Stop}" Click="StopButton_Click"
+                                    Visibility="Collapsed" AutomationProperties.Name="Stop recording">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Background="White" CornerRadius="3" Width="14" Height="14" Margin="0,0,12,0" />
+                                    <TextBlock x:Name="StopCaption" Text="Stop recording" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="SetupColumn" Width="334" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="SetupPanel" Style="{StaticResource Panel}" Padding="23,21">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" FocusVisualStyle="{x:Null}">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Path Style="{StaticResource SectionIcon}" Data="{StaticResource SlidersIcon}" />
+                                            <TextBlock x:Name="SetupTitle" Text="Recording setup" Style="{StaticResource Title}" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="InputFields" Grid.Row="1" Margin="0,21,0,0">
+                                            <StackPanel x:Name="TitleLabel" Orientation="Horizontal">
+                                                <TextBlock Text="Meeting title" Style="{StaticResource Label}" />
+                                                <TextBlock Text="Optional" Margin="9,0,0,0" VerticalAlignment="Center" Style="{StaticResource Hint}" />
+                                            </StackPanel>
+                                            <TextBox x:Name="SessionNameBox" Margin="0,8,0,19" Tag="Name this meeting" MaxLength="200"
+                                                     AutomationProperties.Name="Meeting title" ToolTip="Leave blank to name the meeting from its transcript." />
+
+                                            <DockPanel>
+                                                <ProgressBar x:Name="MicLevelBar" DockPanel.Dock="Right" AutomationProperties.Name="Microphone level" />
+                                                <Path Style="{StaticResource LeadIcon}" Width="15" Height="15" Data="{StaticResource MicIcon}" />
+                                                <TextBlock Text="Microphone" Style="{StaticResource Label}" />
+                                            </DockPanel>
+                                            <ComboBox x:Name="MicrophoneCombo" DisplayMemberPath="Name" SelectedValuePath="Id" Margin="0,8,0,0"
+                                                      ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}"
+                                                      AutomationProperties.Name="Microphone" />
+                                            <TextBlock x:Name="MicrophoneWarningText" Style="{StaticResource Warning}" />
+
+                                            <DockPanel x:Name="SystemLabel" Margin="0,19,0,0">
+                                                <ProgressBar x:Name="SystemLevelBar" DockPanel.Dock="Right" Foreground="#199CBB" AutomationProperties.Name="System audio level" />
+                                                <Path Style="{StaticResource LeadIcon}" Width="15" Height="15" Data="{StaticResource SpeakerIcon}" />
+                                                <TextBlock Text="System audio" Style="{StaticResource Label}" />
+                                            </DockPanel>
+                                            <ComboBox x:Name="OutputCombo" DisplayMemberPath="Name" SelectedValuePath="Id" Margin="0,8,0,0"
+                                                      ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}"
+                                                      AutomationProperties.Name="System audio" />
+                                            <TextBlock x:Name="OutputWarningText" Style="{StaticResource Warning}" />
+                                            <TextBlock x:Name="DeviceStatus" Style="{StaticResource Warning}" />
+                                        </StackPanel>
+                                        <Grid x:Name="AudioActions" Grid.Row="2" Margin="0,16,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="10" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="TestButton" Click="TestButton_Click" ToolTip="Record a six-second local test with a tone" IsEnabled="False" AutomationProperties.Name="Test audio">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path x:Name="TestIcon" Style="{StaticResource LeadIcon}" Data="{StaticResource AudioIcon}" Width="15" Height="15" />
+                                                    <TextBlock x:Name="TestCaption" Text="Test audio" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="RefreshButton" Grid.Column="2" Click="RefreshButton_Click" ToolTip="Refresh audio devices" IsEnabled="False" AutomationProperties.Name="Refresh devices">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path x:Name="RefreshIcon" Style="{StaticResource LeadIcon}" Data="{StaticResource RefreshIcon}" Width="14" Height="14" />
+                                                    <TextBlock x:Name="RefreshCaption" Text="Refresh" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </Grid>
+                                </ScrollViewer>
+                                <StackPanel Grid.Row="1" VerticalAlignment="Bottom">
+                                    <Border x:Name="SetupRule" Style="{StaticResource Rule}" />
+                                    <CheckBox x:Name="LiveToggle" Style="{StaticResource Switch}" Click="LiveToggle_Click"
+                                              AutomationProperties.Name="Live transcription with OpenAI" IsEnabled="False">
+                                        <TextBlock Text="Live transcription" Foreground="{StaticResource TextBrush}" Style="{StaticResource Label}" FontSize="15" />
+                                    </CheckBox>
+                                    <TextBlock x:Name="LiveExplanation" Text="Streams both audio sources to OpenAI during recording. API charges apply."
+                                               Style="{StaticResource Hint}" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="RecordingNotes" Style="{StaticResource Panel}" Padding="19,17" Visibility="Collapsed">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top">
+                                    <DockPanel Margin="0,0,0,7">
+                                        <ProgressBar DockPanel.Dock="Right" Value="{Binding Value, ElementName=MicLevelBar}" AutomationProperties.Name="Live microphone level" />
+                                        <TextBlock Text="Microphone" Style="{StaticResource Label}" ToolTip="{Binding SelectedItem.Name, ElementName=MicrophoneCombo}" />
+                                    </DockPanel>
+                                    <DockPanel>
+                                        <ProgressBar DockPanel.Dock="Right" Value="{Binding Value, ElementName=SystemLevelBar}" Foreground="#199CBB" AutomationProperties.Name="Live system level" />
+                                        <TextBlock Text="System audio" Style="{StaticResource Label}" ToolTip="{Binding SelectedItem.Name, ElementName=OutputCombo}" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Text, ElementName=DeviceStatus}" Style="{StaticResource Warning}" />
+                                    <Border Style="{StaticResource Rule}" Margin="0,13"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{StaticResource SectionIcon}" Data="{StaticResource NoteIcon}" />
+                                        <TextBlock Text="My notes" Style="{StaticResource Title}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                                <ContentControl x:Name="LiveCaptureHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                            </DockPanel>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource Panel}" Padding="0">
+                            <Grid x:Name="LivePane">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,16,18,16">
+                                    <DockPanel MinHeight="32">
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" x:Name="CaptionsButton"
+                                                Visibility="Collapsed" Click="CaptionsButton_Click" AutomationProperties.Name="Show floating live captions"
+                                                ToolTip="Show live captions over other windows">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="{StaticResource OpenIcon}" x:Name="CaptionsIcon" Style="{StaticResource LeadIcon}" Width="15" Height="15" />
+                                                <TextBlock x:Name="CaptionsLabel" Text="Pop out" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" x:Name="CopyLiveButton"
+                                                Visibility="Collapsed" Click="CopyLiveButton_Click" AutomationProperties.Name="Copy live transcript">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="{StaticResource CopyIcon}" Style="{StaticResource LeadIcon}" Width="15" Height="15" />
+                                                <TextBlock x:Name="CopyCaption" Text="Copy" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Path Style="{StaticResource SectionIcon}" Data="{StaticResource DocumentIcon}" />
+                                        <TextBlock x:Name="LivePaneTitle" Text="Live transcript" Style="{StaticResource Title}" />
+                                        <Border x:Name="LiveBadge" CornerRadius="7" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                Background="{StaticResource AppBackgroundBrush}" Margin="12,0,0,0" Padding="9,3">
+                                            <TextBlock x:Name="LiveState" Text="Off" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource MutedBrush}"
+                                                       AutomationProperties.LiveSetting="Polite" />
+                                        </Border>
+                                    </DockPanel>
+                                </Border>
+
+                                <Grid Grid.Row="1">
+                                    <ScrollViewer x:Name="LiveEmpty" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18,12,18,22">
+                                            <Viewbox x:Name="EmptyIllustration" HorizontalAlignment="Center" Height="140">
+                                                <ContentControl ContentTemplate="{StaticResource TranscriptArtwork}" />
+                                            </Viewbox>
+                                            <TextBlock x:Name="EmptyHeading" Style="{StaticResource Title}" FontSize="21" Margin="0,10,0,8"
+                                                       Text="Follow the conversation live" TextAlignment="Center" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="EmptyDescription" TextAlignment="Center" Style="{StaticResource Hint}"
+                                                       FontSize="14" LineHeight="21" MaxWidth="365" />
+                                            <Button x:Name="LiveSetupButton" HorizontalAlignment="Center" Margin="0,20,0,0" Style="{StaticResource PrimaryButton}"
+                                                    MinHeight="42" Padding="18,9" Click="LiveSetupButton_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock x:Name="LiveSetupCaption" Text="Add OpenAI key" FontSize="14" />
+                                                    <Path Style="{StaticResource Icon}" Data="{StaticResource ArrowIcon}" Width="14" Height="14" Margin="12,1,0,0" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                    <ListBox x:Name="LiveList" Margin="12,8,8,6" Visibility="Collapsed" BorderThickness="0"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                             ScrollViewer.ScrollChanged="LiveScrollChanged" VirtualizingPanel.IsVirtualizing="True"
+                                             VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling"
+                                             HorizontalContentAlignment="Stretch" AutomationProperties.Name="Live transcription">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="Focusable" Value="False" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ListBoxItem">
+                                                            <ContentPresenter />
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="12,11,15,11">
+                                                    <Grid.Style>
+                                                        <Style TargetType="Grid">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Text}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Grid.Style>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="82" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Timestamp}" Foreground="{StaticResource MutedBrush}" FontSize="13" Margin="0,3" Typography.NumeralAlignment="Tabular"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="16" LineHeight="25" TextWrapping="Wrap">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsFinal}" Value="False"><Setter Property="Foreground" Value="{StaticResource AccentBrush}" /></DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <Button x:Name="FollowButton" VerticalAlignment="Bottom" Margin="0,0,0,14" HorizontalAlignment="Center"
+                                            Content="Jump to live" Visibility="Collapsed" Style="{StaticResource PrimaryButton}" Click="FollowButton_Click" />
+                                </Grid>
+                                <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="24,14">
+                                    <DockPanel TextElement.Foreground="{StaticResource MutedBrush}">
+                                        <Path x:Name="PrivacyIcon" Style="{StaticResource LeadIcon}" Data="{StaticResource LockIcon}" Width="14" Height="14" />
+                                        <TextBlock x:Name="PrivacyText" Style="{StaticResource Hint}" Text="Recordings are saved on this computer." />
+                                    </DockPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="ReviewPane" Grid.Column="2" Style="{StaticResource Panel}" Visibility="Collapsed" Padding="22,18">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Margin="0,0,0,10">
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button x:Name="OpenRecordingButton" Style="{StaticResource SubtleButton}" ToolTip="Play or pause recording" Click="OpenRecordingButton_Click" AutomationProperties.Name="Play recording">
+                                                <Path Style="{StaticResource Icon}" Data="{StaticResource PlayIcon}" />
+                                            </Button>
+                                            <Button x:Name="OpenFolderButton" Style="{StaticResource SubtleButton}" ToolTip="Open folder" Click="OpenFolderButton_Click" AutomationProperties.Name="Open folder">
+                                                <Path Style="{StaticResource Icon}" Data="{StaticResource FolderIcon}" />
+                                            </Button>
+                                            <Button Style="{StaticResource SubtleButton}" Click="CloseReview_Click" ToolTip="Back to live transcript"
+                                                    AutomationProperties.Name="Close review and return to the recorder">
+                                                <Path Style="{StaticResource Icon}" Data="{StaticResource CloseIcon}" Width="14" Height="14" />
+                                            </Button>
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock x:Name="ResultText" Style="{StaticResource Title}" />
+                                            <TextBlock x:Name="TranscriptStateText" Style="{StaticResource Hint}" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <ContentControl x:Name="ReviewPlayer" HorizontalContentAlignment="Stretch"/>
+                                </StackPanel>
+                                <Grid Grid.Row="1">
+                                    <TabControl x:Name="ReviewTabs" Style="{StaticResource DocumentTabs}" SelectionChanged="ReviewTabs_SelectionChanged">
+                                        <TabItem Header="Transcript">
+                                            <DockPanel>
+                                                <local:TranscriptSearch x:Name="ReviewSearch" DockPanel.Dock="Top" Visibility="Collapsed"/>
+                                                <Grid>
+                                                    <TextBox x:Name="TranscriptBox" Style="{StaticResource Reader}" AutomationProperties.Name="Saved transcript" />
+                                                    <ListBox x:Name="ReviewTurns" Style="{StaticResource SpeakerTurns}" AutomationProperties.Name="Speaker transcript"/>
+                                                </Grid>
+                                            </DockPanel>
+                                        </TabItem>
+                                        <TabItem Header="Minutes">
+                                            <TextBox x:Name="MinutesBox" Style="{StaticResource Reader}" AutomationProperties.Name="Saved notes" />
+                                        </TabItem>
+                                        <TabItem Header="My notes">
+                                            <ContentControl x:Name="ReviewCaptureHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                                        </TabItem>
+                                    </TabControl>
+                                    <StackPanel x:Name="ReviewActions" HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal">
+                                        <Button x:Name="CopyReviewButton" Content="Copy" Padding="8,4" Style="{StaticResource SubtleButton}"
+                                                Click="CopyReviewButton_Click" ToolTip="Copy the displayed text" />
+                                        <Button x:Name="OpenTranscriptButton" Style="{StaticResource SubtleButton}" Content="Open" ToolTip="Open transcript" Click="OpenTranscriptButton_Click" />
+                                        <Button x:Name="OpenMinutesButton" Style="{StaticResource SubtleButton}" Content="Open" ToolTip="Open minutes" Click="OpenMinutesButton_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Border x:Name="ReviewProcessing" Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Speaker transcript" Style="{StaticResource Label}" Margin="0,0,0,8" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox x:Name="RecordModelCombo" SelectionChanged="TranscriptionModelCombo_SelectionChanged"
+                                                      ToolTip="{Binding SelectedItem.DisplayName, RelativeSource={RelativeSource Self}}"
+                                                      AutomationProperties.Name="Speaker transcription model" />
+                                            <Button x:Name="TranscribeButton" Grid.Column="1" Content="Transcribe" Margin="8,0,0,0"
+                                                    Style="{StaticResource PrimaryButton}" Click="TranscribeButton_Click" />
+                                            <Button x:Name="CreateNotesButton" Grid.Column="2" Content="Create minutes" Margin="8,0,0,0" Click="CreateNotesButton_Click"
+                                                    ToolTip="Send the saved transcript to OpenAI for meeting minutes. API charges apply." />
+                                        </Grid>
+                                        <TextBlock x:Name="RecordModelDescription" Style="{StaticResource Hint}" Margin="0,7,0,0" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
                     </Grid>
-                </Border>
-            </Grid>
-        </Grid>
+                </Grid>
             </TabItem>
             <TabItem Header="Library">
-                <Grid Margin="0,8,0,0">
+                <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="390" />
-                        <ColumnDefinition Width="18" />
+                        <ColumnDefinition x:Name="LibraryColumn" Width="324" />
+                        <ColumnDefinition Width="20" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Style="{StaticResource Panel}">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="14" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-                            <DockPanel Grid.Row="0">
-                                <StackPanel DockPanel.Dock="Left">
-                                    <TextBlock Text="Previous Meetings" FontSize="18" FontWeight="Bold" />
-                                    <TextBlock x:Name="LibraryCountText" Text="No meetings loaded" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0" />
+                    <Border Style="{StaticResource Panel}" Padding="14,19,14,12">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="9,0,4,18">
+                                <Button x:Name="LibraryRefreshButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}"
+                                        Click="LibraryRefreshButton_Click" ToolTip="Refresh library" AutomationProperties.Name="Refresh library">
+                                    <Path Style="{StaticResource Icon}" Data="{StaticResource RefreshIcon}" />
+                                </Button>
+                                <StackPanel>
+                                    <TextBlock Text="Meetings" Style="{StaticResource Title}" FontSize="22" />
+                                    <TextBlock x:Name="LibraryCountText" Style="{StaticResource Hint}" Text="Loading meetings…" Margin="0,3,0,0" />
                                 </StackPanel>
-                                <Button x:Name="LibraryRefreshButton" Content="Refresh" DockPanel.Dock="Right" MinWidth="96" Click="LibraryRefreshButton_Click" />
                             </DockPanel>
-                            <ListBox x:Name="LibraryList" Grid.Row="2" SelectionChanged="LibraryList_SelectionChanged"
-                                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                            <ComboBox x:Name="LibrarySource" DockPanel.Dock="Top" Margin="6,0,6,9" SelectedIndex="0"
+                                      SelectionChanged="LibrarySource_Changed" AutomationProperties.Name="Library source">
+                                <ComboBoxItem Content="ADsum 5" />
+                                <ComboBoxItem Content="ADsum 4.1 · read-only" />
+                            </ComboBox>
+                            <Grid DockPanel.Dock="Top" Margin="6,0,6,14">
+                                <TextBox x:Name="LibrarySearch" Tag="Search meetings" Padding="36,7,10,7" TextChanged="LibrarySearch_TextChanged"
+                                         AutomationProperties.Name="Search meetings" />
+                                <Path Style="{StaticResource Icon}" HorizontalAlignment="Left" Margin="12,0" Stroke="{StaticResource MutedBrush}"
+                                      Data="{StaticResource SearchIcon}" IsHitTestVisible="False" />
+                            </Grid>
+                            <ListBox x:Name="LibraryList" SelectionChanged="LibraryList_SelectionChanged" BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     ItemContainerStyle="{StaticResource MeetingRow}" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     AutomationProperties.Name="Meetings">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <StackPanel Margin="4">
-                                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding DurationText}" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,3,0,0" />
-                                            <TextBlock Text="{Binding FileSummary}" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,2,0,0" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Topic}" FontSize="15" TextTrimming="CharacterEllipsis" Style="{StaticResource Label}" />
+                                            <DockPanel Margin="0,5,0,0">
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding LengthLabel}" Style="{StaticResource Hint}" />
+                                                <TextBlock Text="{Binding WhenLabel}" Style="{StaticResource Hint}" />
+                                            </DockPanel>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                        </Grid>
+                        </DockPanel>
                     </Border>
-
                     <Border Grid.Column="2" Style="{StaticResource Panel}">
                         <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="14" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-
-                            <TextBlock x:Name="LibraryTitleText" Text="Select a meeting" FontSize="22" FontWeight="Bold" TextWrapping="Wrap" />
-                            <TextBlock x:Name="LibraryDetailsText" Grid.Row="1" Text="Saved recordings and notes will appear here." Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,8,0,0" />
-
-                            <DockPanel Grid.Row="3">
-                                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
-                                    <Grid Margin="0,0,0,5">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="150" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Transcription model" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="LibraryModelCombo" Grid.Column="1" MinHeight="38"
-                                                  SelectionChanged="TranscriptionModelCombo_SelectionChanged" />
-                                    </Grid>
-                                    <TextBlock x:Name="LibraryModelDescription" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
-                                               FontSize="12" Margin="150,0,0,10" />
-                                    <Grid Margin="0,0,0,10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="150" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Saved transcript" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="LibraryTranscriptVersionCombo" Grid.Column="1" MinHeight="38"
-                                                  SelectionChanged="LibraryTranscriptVersionCombo_SelectionChanged" />
-                                    </Grid>
-                                    <WrapPanel>
-                                    <Button x:Name="LibraryContinueNotesButton" Content="Add personal notes" Margin="0,0,8,0" Click="LibraryContinueNotesButton_Click" IsEnabled="False" />
-                                    <Button x:Name="LibraryOpenFolderButton" Content="Open folder" MinWidth="112" Margin="0,0,8,0" Click="LibraryOpenFolderButton_Click" IsEnabled="False" />
-                                    <Button x:Name="LibraryOpenRecordingButton" Content="Open audio" MinWidth="96" Margin="0,0,8,0" Click="LibraryOpenRecordingButton_Click" IsEnabled="False" />
-                                    <Button x:Name="LibraryTranscribeButton" Content="Transcribe" ToolTip="Transcribe with the selected model" MinWidth="100" Margin="0,0,8,0" Click="LibraryTranscribeButton_Click" IsEnabled="False" />
-                                    <Button x:Name="LibraryCreateNotesButton" Content="Create minutes" MinWidth="116" Margin="0,0,8,0" Click="LibraryCreateNotesButton_Click" IsEnabled="False" />
-                                    <Button x:Name="LibraryOpenMinutesButton" Content="Open minutes" MinWidth="112" Margin="0,0,8,0" Click="LibraryOpenMinutesButton_Click" IsEnabled="False" />
-                                    <Button x:Name="LibraryOpenTranscriptButton" Content="Open transcript" MinWidth="126" Margin="0,0,8,0" Click="LibraryOpenTranscriptButton_Click" IsEnabled="False" />
-                                    <Button x:Name="LibraryDeleteButton" Content="Delete recording..." Foreground="#B42318" MinWidth="140"
-                                            ToolTip="Move this recording and its saved files to the Recycle Bin"
-                                            ToolTipService.ShowOnDisabled="True" Click="LibraryDeleteButton_Click" IsEnabled="False" />
-                                    </WrapPanel>
-                                    <TextBlock x:Name="LibraryActionStatus" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                            <StackPanel x:Name="EmptyLibrary" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <ContentControl ContentTemplate="{StaticResource TranscriptArtwork}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="LibraryEmptyTitle" Text="Your library" Style="{StaticResource Title}" TextAlignment="Center" FontSize="22" Margin="0,14,0,8" />
+                                <TextBlock x:Name="LibraryEmptyDescription" Text="Loading saved meetings…" Style="{StaticResource Hint}" MaxWidth="340" TextAlignment="Center"/>
+                                <Button Content="Go to recorder" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Center" Click="ShowRecord_Click" Margin="0,20,0,0" />
+                            </StackPanel>
+                            <Grid x:Name="LibraryDetail" Visibility="Collapsed">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button x:Name="LibraryDeleteButton" ToolTip="Move selected files to the Recycle Bin" Click="LibraryDeleteButton_Click"
+                                                Style="{StaticResource SubtleButton}" AutomationProperties.Name="Delete recording">
+                                            <Path Style="{StaticResource Icon}" Data="{StaticResource TrashIcon}" Stroke="{StaticResource DangerBrush}" />
+                                        </Button>
+                                        <Button x:Name="LibraryOpenRecordingButton" ToolTip="Play or pause recording" Click="LibraryOpenRecordingButton_Click"
+                                                Style="{StaticResource SubtleButton}" AutomationProperties.Name="Play recording">
+                                            <Path Style="{StaticResource Icon}" Data="{StaticResource PlayIcon}" />
+                                        </Button>
+                                        <Button x:Name="LibraryOpenFolderButton" ToolTip="Open folder" Click="LibraryOpenFolderButton_Click"
+                                                Style="{StaticResource SubtleButton}" AutomationProperties.Name="Open folder">
+                                            <Path Style="{StaticResource Icon}" Data="{StaticResource FolderIcon}" />
+                                        </Button>
+                                    </StackPanel>
+                                    <TextBlock x:Name="LibraryTitleText" FontSize="24" Style="{StaticResource Title}" />
+                                </DockPanel>
+                                <StackPanel Grid.Row="1" Margin="0,4,0,9">
+                                    <TextBlock x:Name="LibraryDetailsText" Style="{StaticResource Hint}" />
+                                    <TextBlock x:Name="LibraryActionStatus" Style="{StaticResource Hint}" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" />
+                                    <ContentControl x:Name="LibraryPlayer" HorizontalContentAlignment="Stretch"/>
                                 </StackPanel>
-                                <TabControl x:Name="LibraryReviewTabs">
-                                    <TabItem Header="Notes &amp; screenshots">
-                                        <local:CapturePanel x:Name="LibraryCapturePanel" />
+                                <TabControl Grid.Row="2" x:Name="LibraryTabs" Style="{StaticResource DocumentTabs}" SelectionChanged="LibraryTabs_Changed">
+                                    <TabItem Header="Transcript">
+                                        <DockPanel>
+                                            <DockPanel x:Name="VersionSelector" DockPanel.Dock="Top" Margin="0,10,0,0">
+                                                <Button x:Name="LibraryOpenTranscriptButton" DockPanel.Dock="Right" Margin="8,0,0,0" Click="LibraryOpenTranscriptButton_Click"
+                                                        AutomationProperties.Name="Open saved transcript" ToolTip="Open saved transcript">
+                                                    <Path Style="{StaticResource Icon}" Data="{StaticResource OpenIcon}" Width="15" Height="15" />
+                                                </Button>
+                                                <ComboBox x:Name="LibraryTranscriptVersionCombo" SelectionChanged="LibraryTranscriptVersionCombo_SelectionChanged"
+                                                          AutomationProperties.Name="Saved transcript version" />
+                                            </DockPanel>
+                                            <local:TranscriptSearch x:Name="LibraryFind" DockPanel.Dock="Top" Visibility="Collapsed" />
+                                            <Grid>
+                                                <TextBox x:Name="LibraryTranscriptBox" Style="{StaticResource Reader}" AutomationProperties.Name="Transcript preview" />
+                                                <ListBox x:Name="LibraryTurns" Style="{StaticResource SpeakerTurns}" AutomationProperties.Name="Speaker transcript"/>
+                                            </Grid>
+                                        </DockPanel>
                                     </TabItem>
                                     <TabItem Header="Minutes">
-                                        <TextBox x:Name="LibraryMinutesBox" Text="Select a meeting with minutes." TextWrapping="Wrap"
-                                                 AcceptsReturn="True" IsReadOnly="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                                 BorderThickness="0" Background="Transparent" FontSize="14" Padding="8" />
+                                        <DockPanel>
+                                            <Button x:Name="LibraryOpenMinutesButton" DockPanel.Dock="Top" Style="{StaticResource SubtleButton}"
+                                                    HorizontalAlignment="Right" Margin="0,6,0,2" Content="Open minutes" Click="LibraryOpenMinutesButton_Click" />
+                                            <TextBox x:Name="LibraryMinutesBox" Style="{StaticResource Reader}" AutomationProperties.Name="Notes preview" />
+                                        </DockPanel>
                                     </TabItem>
-                                    <TabItem Header="Transcript">
-                                        <TextBox x:Name="LibraryTranscriptBox" Text="Select a meeting with a transcript." TextWrapping="Wrap"
-                                                 AcceptsReturn="True" IsReadOnly="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                                 BorderThickness="0" Background="Transparent" FontSize="14" Padding="8" />
+                                    <TabItem Header="My notes">
+                                        <DockPanel>
+                                            <DockPanel DockPanel.Dock="Top" Margin="0,10,0,0">
+                                                <Button x:Name="LibraryContinueNotesButton" DockPanel.Dock="Right" Content="Add personal notes"
+                                                        Click="LibraryContinueNotesButton_Click" Padding="12,6" MinHeight="34" />
+                                                <TextBlock Text="Notes, screenshots and files" Style="{StaticResource Label}" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                            <ContentControl x:Name="LibraryCaptureHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                                        </DockPanel>
                                     </TabItem>
                                 </TabControl>
-                            </DockPanel>
+                                <Border x:Name="ReadOnlyBanner" Grid.Row="3" CornerRadius="10" Background="{StaticResource TintBrush}" Padding="14,10" Margin="0,9,0,0" Visibility="Collapsed">
+                                    <DockPanel>
+                                        <Path Style="{StaticResource LeadIcon}" Data="{StaticResource LockIcon}" Stroke="{StaticResource AccentBrush}" />
+                                        <TextBlock Text="Read-only · Original ADsum 4.1 files stay in place." Style="{StaticResource Hint}" Foreground="{StaticResource AccentBrush}"/>
+                                    </DockPanel>
+                                </Border>
+                                <Border x:Name="LibraryProcessing" Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{StaticResource LineBrush}" Padding="0,16,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Speaker transcript" Style="{StaticResource Label}" Margin="0,0,0,8" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox x:Name="LibraryModelCombo" SelectionChanged="TranscriptionModelCombo_SelectionChanged"
+                                                      ToolTip="{Binding SelectedItem.DisplayName, RelativeSource={RelativeSource Self}}"
+                                                      AutomationProperties.Name="Speaker transcription model" />
+                                            <Button x:Name="LibraryTranscribeButton" Grid.Column="1" Content="Transcribe" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
+                                                    Click="LibraryTranscribeButton_Click" />
+                                            <Button x:Name="LibraryCreateNotesButton" Grid.Column="2" Content="Create minutes" Margin="8,0,0,0"
+                                                    ToolTip="Send the selected transcript to OpenAI for meeting minutes. API charges apply." Click="LibraryCreateNotesButton_Click" />
+                                        </Grid>
+                                        <TextBlock x:Name="LibraryModelDescription" Style="{StaticResource Hint}" Margin="0,7,0,0" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
                         </Grid>
                     </Border>
                 </Grid>
             </TabItem>
+
             <TabItem Header="General">
-                <Grid Margin="0,8,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="18" />
-                        <ColumnDefinition Width="390" />
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Style="{StaticResource Panel}">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="General transcription settings" FontSize="22" FontWeight="Bold" />
-                            <StackPanel Grid.Row="1" Margin="0,16,0,16">
-                                <TextBlock Text="Default transcription model" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" />
-                                <ComboBox x:Name="GeneralModelCombo" Margin="0,7,0,5" MinHeight="38"
-                                          SelectionChanged="TranscriptionModelCombo_SelectionChanged" />
-                                <TextBlock x:Name="GeneralModelDescription" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" />
-                            </StackPanel>
-                            <StackPanel Grid.Row="2" Margin="0,0,0,8">
-                                <TextBlock Text="Relevant terms" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" />
-                                <TextBlock Text="Enter one name, company, acronym, product, or specialist term per line. These terms are saved globally and reused for every compatible transcription."
-                                           Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0" />
-                            </StackPanel>
-                            <TextBox x:Name="GeneralTermsBox" Grid.Row="3" AcceptsReturn="True" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="10" FontSize="14" />
-                            <DockPanel Grid.Row="4" Margin="0,14,0,0">
-                                <Button x:Name="SaveGeneralButton" Content="Save general settings" Style="{StaticResource PrimaryButton}"
-                                        MinWidth="170" Click="SaveGeneralButton_Click" DockPanel.Dock="Left" />
-                                <TextBlock x:Name="GeneralSettingsStateText" Text="Settings loaded" Foreground="{StaticResource MutedBrush}"
-                                           Margin="14,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            </DockPanel>
-                        </Grid>
-                    </Border>
-
-                    <Border Grid.Column="2" Style="{StaticResource Panel}">
-                        <StackPanel>
-                    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,16" Margin="0,0,0,16">
-                        <StackPanel>
-                            <TextBlock Text="OpenAI key" Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" />
-                            <Grid Margin="0,7,0,7">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="86" />
-                                </Grid.ColumnDefinitions>
-                                <PasswordBox x:Name="ApiKeyBox" MinHeight="38" Padding="8" />
-                                <Button Grid.Column="2" x:Name="SaveKeyButton" Content="Save" Click="SaveKeyButton_Click" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.1*" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource Panel}" MinHeight="480">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,22">
+                                        <Path Style="{StaticResource SectionIcon}" Data="{StaticResource DocumentIcon}" />
+                                        <TextBlock Text="Transcription" Style="{StaticResource Title}" />
+                                    </StackPanel>
+                                    <TextBlock Text="Default model for saved recordings" Style="{StaticResource Label}" />
+                                    <ComboBox x:Name="GeneralModelCombo" SelectionChanged="TranscriptionModelCombo_SelectionChanged"
+                                              AutomationProperties.Name="Default transcription model" Margin="0,8,0,9" />
+                                    <TextBlock x:Name="GeneralModelDescription" Style="{StaticResource Hint}" />
+                                    <Border Style="{StaticResource Rule}" />
+                                    <DockPanel>
+                                        <Button x:Name="PreviousTermsButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Content="Load from 4.1"
+                                                ToolTip="Preview a combined list of spelling terms before saving" Click="LoadPreviousTerms_Click" Padding="8,4" MinHeight="30"/>
+                                        <TextBlock Text="Spelling terms" Style="{StaticResource Label}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock Text="Enter one name, acronym or specialist term per line. Local Whisper and GPT Transcribe use these hints for saved recordings."
+                                               Style="{StaticResource Hint}" Margin="0,6,0,11" />
+                                </StackPanel>
+                                <TextBox x:Name="GeneralTermsBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="132"
+                                         Tag="Add up to 100 terms" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Disabled" Padding="12" AutomationProperties.Name="Spelling terms" />
+                                <DockPanel Grid.Row="2" Margin="0,16,0,0">
+                                    <Button x:Name="SaveGeneralButton" Content="Save settings" Style="{StaticResource PrimaryButton}" Click="SaveGeneralButton_Click" />
+                                    <TextBlock x:Name="GeneralSettingsStateText" Style="{StaticResource Hint}" Margin="14,0,0,0" VerticalAlignment="Center" />
+                                </DockPanel>
                             </Grid>
-                            <TextBlock x:Name="KeyStateText" Text="Checking key..." Foreground="{StaticResource MutedBrush}" FontSize="12" />
+                        </Border>
+                        <StackPanel Grid.Column="2">
+                            <Border Style="{StaticResource Panel}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{StaticResource SectionIcon}" Data="{StaticResource KeyIcon}" />
+                                        <TextBlock Text="OpenAI connection" Style="{StaticResource Title}" />
+                                    </StackPanel>
+                                    <TextBlock Text="Cloud transcripts and minutes use your API key. Turn on live transcription to send audio during recording."
+                                               Style="{StaticResource Hint}" Margin="0,10,0,18" />
+                                    <TextBlock Text="API key" Style="{StaticResource Label}" />
+                                    <DockPanel Margin="0,8,0,8">
+                                        <Button x:Name="SaveKeyButton" Content="Save key" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
+                                                DockPanel.Dock="Right" Click="SaveKeyButton_Click" />
+                                        <PasswordBox x:Name="ApiKeyBox" AutomationProperties.Name="OpenAI API key" />
+                                    </DockPanel>
+                                    <DockPanel>
+                                        <Button x:Name="RemoveKeyButton" DockPanel.Dock="Right" Content="Remove" Visibility="Collapsed"
+                                                Click="RemoveKeyButton_Click" Style="{StaticResource SubtleButton}" />
+                                        <TextBlock x:Name="KeyStateText" Text="Checking key…" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <Button x:Name="PreviousKeyButton" Content="Copy saved key from 4.1" HorizontalAlignment="Left"
+                                            Click="CopyPreviousKey_Click" Margin="0,8,0,0" ToolTip="Use the key saved for your Windows account. Live transcription stays off." />
+                                    <TextBlock Text="Windows encrypts the saved key for your account." Style="{StaticResource Hint}" Margin="0,5,0,0" />
+                                    <Border Style="{StaticResource Rule}" Margin="0,14"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="3*"/>
+                                            <ColumnDefinition Width="2*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,10,0">
+                                            <TextBlock Text="Live model" Style="{StaticResource Label}" />
+                                            <ComboBox x:Name="LiveModelChoice" SelectionChanged="LiveModelChoice_Changed" Margin="0,8,0,6"
+                                                      AutomationProperties.Name="Live transcription model">
+                                                <ComboBoxItem Content="GPT Live Transcribe" />
+                                                <ComboBoxItem Content="GPT Realtime Whisper" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="Caption speed" Style="{StaticResource Label}"/>
+                                            <ComboBox x:Name="LiveDelayChoice" SelectionChanged="LiveDelayChoice_Changed" Margin="0,8,0,6"
+                                                      ToolTip="Fastest can show words sooner. Balanced allows more context for accuracy."
+                                                      AutomationProperties.Name="Caption speed">
+                                                <ComboBoxItem Content="Fastest" />
+                                                <ComboBoxItem Content="Fast" />
+                                                <ComboBoxItem Content="Balanced" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="Live captions combine voices. Choose a speaker model after recording to label turns. API charges apply." Style="{StaticResource Hint}" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Panel}" Margin="0,20,0,0">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{StaticResource SectionIcon}" Data="{StaticResource StorageIcon}" />
+                                        <TextBlock Text="Recording storage" Style="{StaticResource Title}" />
+                                    </StackPanel>
+                                    <TextBlock Text="New recordings use the ADsum 5 folder. Check library adds missing MP3 copies here only. View earlier meetings in Library."
+                                               Style="{StaticResource Hint}" Margin="0,10,0,16" />
+                                    <WrapPanel>
+                                        <Button x:Name="CompressLibraryButton" Content="Check library" Click="CompressLibraryButton_Click" Margin="0,0,8,8" />
+                                        <Button Content="Open folder" Click="OpenLibraryFolder_Click" Margin="0,0,0,8" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="SpeechRuntimeHint" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                                    <TextBlock x:Name="CompressionStateText" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
-                    </Border>
-                            <TextBlock Text="Compressed audio" FontSize="20" FontWeight="Bold" />
-                            <TextBlock Text="ADsum preserves every original WAV and creates recording-compressed.mp3 beside it. All transcription models receive that MP3, including the local model."
-                                       Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,10,0,16" />
-                            <Button x:Name="CompressLibraryButton" Content="Check and compress older recordings" Click="CompressLibraryButton_Click" />
-                            <TextBlock x:Name="CompressionStateText" Text="Older-recording check will start automatically."
-                                       Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,10,0,22" />
-
-                            <TextBlock Text="Model behavior" FontSize="18" FontWeight="Bold" />
-                            <TextBlock Text="All three choices include speaker labels. GPT Transcribe uses a separate diarization pass. Vocabulary hints apply to Local Whisper and GPT Transcribe; the direct GPT-4o diarization endpoint does not accept them."
-                                       Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,10,0,0" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
+                    </Grid>
+                </ScrollViewer>
             </TabItem>
         </TabControl>
+
+        <Grid Height="72" VerticalAlignment="Top" Margin="28,0">
+            <StackPanel HorizontalAlignment="Left" Orientation="Horizontal" VerticalAlignment="Center" IsHitTestVisible="False">
+                <Border Width="38" Height="38" CornerRadius="11" Background="{StaticResource BrandGradient}">
+                    <Path Data="M0,8 V14 M5,4 V18 M10,0 V22 M15,6 V16 M20,9 V13" Stroke="White" StrokeThickness="2.9"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="ADsum" FontSize="23" FontWeight="Bold" VerticalAlignment="Center" Margin="11,0,0,0" />
+                <TextBlock VerticalAlignment="Center" Text="5" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
+            </StackPanel>
+            <StackPanel x:Name="StatusPanel" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
+                <Ellipse x:Name="StateDot" Height="8" Width="8" Fill="{StaticResource SuccessBrush}" />
+                <TextBlock x:Name="StateText" MaxWidth="186" Text="Finding devices…" TextTrimming="CharacterEllipsis" Margin="9,0,0,0"
+                           Style="{StaticResource Label}" FontSize="13" Foreground="{StaticResource MutedBrush}" AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+            <Button x:Name="BackToRecording" HorizontalAlignment="Right" VerticalAlignment="Center" Click="ShowRecord_Click"
+                    Style="{StaticResource SubtleButton}" Visibility="Collapsed" ToolTip="Return to the active recording"
+                    AutomationProperties.Name="Return to the active recording">
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse Height="8" Width="8" Fill="{StaticResource DangerBrush}" Margin="0,0,9,0" />
+                    <TextBlock Text="Recording" Foreground="{StaticResource DangerBrush}" />
+                    <TextBlock Text="{Binding Text, ElementName=ElapsedText}" Margin="8,0,0,0" Typography.NumeralAlignment="Tabular" />
+                </StackPanel>
+            </Button>
+        </Grid>
     </Grid>
+    </Border>
 </Window>

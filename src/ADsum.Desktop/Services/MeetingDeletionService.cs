@@ -47,6 +47,7 @@ public sealed class MeetingDeletionService
         bool includeExportedCopies, bool deleteEverything = false)
     {
         var meeting = Normalize(meetingDirectory);
+        AppPaths.RequireWritable(meeting);
         ValidateMeetingDirectory(_recordingsRoot, meeting);
         if (!Directory.Exists(meeting)) throw new DirectoryNotFoundException("This recording folder no longer exists. Refresh the Library.");
         if (!deleteEverything && (parts == MeetingFileParts.None || (parts & ~MeetingFileParts.All) != 0))
@@ -117,6 +118,8 @@ public sealed class MeetingDeletionService
             return MeetingFileParts.Transcripts;
         if (name is "meeting-minutes.md" || name.StartsWith("notes-", StringComparison.Ordinal) && name.EndsWith(".md", StringComparison.Ordinal))
             return MeetingFileParts.Minutes;
+        if (SessionCaptureStore.IsAttachmentName(name))
+            return MeetingFileParts.PersonalNotes;
         if (name is "personal-notes.md" or "personal-note-draft.json" ||
             name.StartsWith("personal-note-", StringComparison.Ordinal) && name.EndsWith(".md", StringComparison.Ordinal) ||
             name.StartsWith("screenshot-", StringComparison.Ordinal) && name.EndsWith(".png", StringComparison.Ordinal))
@@ -128,6 +131,7 @@ public sealed class MeetingDeletionService
     {
         if (!SamePath(target.Root, _recordingsRoot) && !_exportRoots.Any(root => SamePath(root, target.Root)))
             throw new InvalidOperationException("The delete selection is outside the recording and export folders.");
+        AppPaths.RequireWritable(target.MeetingDirectory);
         ValidateMeetingDirectory(target.Root, target.MeetingDirectory);
         if (target.IsDirectory ? !SamePath(target.Path, target.MeetingDirectory) :
             !SamePath(Path.GetDirectoryName(target.Path)!, target.MeetingDirectory))
@@ -169,11 +173,11 @@ public sealed class MeetingDeletionService
 
     private static IEnumerable<string> DefaultExportRoots()
     {
-        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Transcripts");
-        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents", "Transcripts");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ADsum5 Transcripts");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents", "ADsum5 Transcripts");
         foreach (var variable in new[] { "OneDriveCommercial", "OneDriveConsumer", "OneDrive" })
             if (Environment.GetEnvironmentVariable(variable) is { Length: > 0 } oneDrive)
-                yield return Path.Combine(oneDrive, "Documents", "Transcripts");
+                yield return Path.Combine(oneDrive, "Documents", "ADsum5 Transcripts");
     }
 
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));

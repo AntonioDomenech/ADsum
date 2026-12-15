@@ -27,21 +27,59 @@ if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     throw "LOCALAPPDATA is not available. ADsum cannot choose a private runtime folder."
 }
 
-# Keep the existing private root so an ADsum v3 preview upgrade can reuse its
-# Python and CUDA files. Recordings live elsewhere and are never changed here.
-$RuntimeRoot = Join-Path $env:LOCALAPPDATA "ADsum\MossRuntime"
-$VenvDirectory = Join-Path $RuntimeRoot ".venv"
+# ADsum 5 owns a separate runtime, even when -Force is used.
+$RuntimeRoot = Join-Path $env:LOCALAPPDATA "ADsum5\MossRuntime"
+# Setup and diagnostics always write to ADsum 5. Only -Doctor may read
+# a complete earlier runtime, using the same fallback as the desktop app.
+if ($Doctor -and ($InstallDiarization -or $Force -or $PromptForHuggingFaceToken -or $IAcceptPyannoteCommunity1Terms)) {
+    throw "Run -Doctor separately from installation options."
+}
+function Assert-UnlinkedLocation([string] $Path) {
+    $candidate = [IO.Path]::GetFullPath($Path)
+    while ($candidate) {
+        if (Test-Path -LiteralPath $candidate) {
+            $item = Get-Item -LiteralPath $candidate -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Choose a regular folder for the private ADsum runtime."
+            }
+        }
+        $candidate = [IO.Path]::GetDirectoryName($candidate)
+    }
+}
+Assert-UnlinkedLocation $RuntimeRoot
+$AssetRoot = $RuntimeRoot
+if ($Doctor) {
+    $earlier = Join-Path $env:LOCALAPPDATA "ADsum\MossRuntime"
+    if (-not (Test-Path -LiteralPath (Join-Path $RuntimeRoot ".venv\Scripts\python.exe")) -and
+        (Test-Path -LiteralPath (Join-Path $earlier ".venv\Scripts\python.exe") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $earlier "Models\FasterWhisper\large-v3-turbo") -PathType Container) -and
+        (Test-Path -LiteralPath (Join-Path $earlier "Models\Pyannote\speaker-diarization-community-1") -PathType Container)) {
+        $AssetRoot = $earlier
+        Write-Host "Checking the available ADsum 4.1 speech runtime in read-only mode."
+    }
+    $env:PYTHONDONTWRITEBYTECODE = '1'
+    $env:HF_HUB_OFFLINE = '1'
+    $env:HF_HOME = Join-Path $RuntimeRoot 'Cache\HuggingFace'
+    $env:TORCH_HOME = Join-Path $RuntimeRoot 'Cache\Torch'
+    $env:PYANNOTE_METRICS_ENABLED = '0'
+}
+$VenvDirectory = Join-Path $AssetRoot ".venv"
 $PythonExecutable = Join-Path $VenvDirectory "Scripts\python.exe"
 $ManagedPythonDirectory = Join-Path $RuntimeRoot "Python"
 $UvDirectory = Join-Path $RuntimeRoot "Bootstrap\uv-$UvVersion"
 $UvExecutable = Join-Path $UvDirectory "uv.exe"
 $UvArchive = Join-Path $RuntimeRoot "Bootstrap\uv-$UvVersion-windows-x64.zip"
 $UvCacheDirectory = Join-Path $RuntimeRoot "Cache\uv"
-$AsrModelDirectory = Join-Path $RuntimeRoot "Models\FasterWhisper\large-v3-turbo"
+$AsrModelDirectory = Join-Path $AssetRoot "Models\FasterWhisper\large-v3-turbo"
 $AsrRevisionMarker = Join-Path $AsrModelDirectory "ADSUM_MODEL_REVISION.txt"
-$DiarizationModelDirectory = Join-Path $RuntimeRoot "Models\Pyannote\speaker-diarization-community-1"
+$DiarizationModelDirectory = Join-Path $AssetRoot "Models\Pyannote\speaker-diarization-community-1"
 $DiarizationRevisionMarker = Join-Path $DiarizationModelDirectory "ADSUM_MODEL_REVISION.txt"
-$InstallManifest = Join-Path $RuntimeRoot "install.json"
+$InstallManifest = Join-Path $AssetRoot "install.json"
+
+foreach ($location in @($VenvDirectory, $ManagedPythonDirectory, $UvDirectory, $UvCacheDirectory,
+    $AsrModelDirectory, $DiarizationModelDirectory, $InstallManifest, (Join-Path $RuntimeRoot 'Bootstrap\Doctor'))) {
+    Assert-UnlinkedLocation $location
+}
 
 $RepositoryRoot = Split-Path -Parent $PSScriptRoot
 $LocalSpeechBundleCandidates = @(
@@ -68,6 +106,7 @@ function Invoke-NativeCommand {
 function Assert-PrivateRuntimePath {
     param([Parameter(Mandatory)] [string] $Path)
 
+    Assert-UnlinkedLocation $Path
     $ResolvedRuntime = [System.IO.Path]::GetFullPath($RuntimeRoot).TrimEnd("\")
     $ResolvedPath = [System.IO.Path]::GetFullPath($Path).TrimEnd("\")
     if (-not $ResolvedPath.StartsWith("$ResolvedRuntime\", [System.StringComparison]::OrdinalIgnoreCase)) {

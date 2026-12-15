@@ -20,28 +20,37 @@ public static class TranscriptionModelCatalog
     public const string LocalWhisperPyannoteId = "local-whisper-pyannote";
     public const string Gpt4oTranscribeDiarizeId = "gpt-4o-transcribe-diarize";
     public const string GptTranscribeId = "gpt-transcribe";
+    public const string HybridId = "hybrid-local-speakers";
     public const string LegacyId = "legacy";
+    public const string LiveDraftId = "live-draft";
 
     public static IReadOnlyList<TranscriptionModelOption> All { get; } =
     [
         new(
             LocalWhisperPyannoteId,
             "Local Whisper + Pyannote",
-            "Current private local pipeline. Audio stays on this computer and speaker labels are included.",
+            "Audio stays on this computer. Requires the local speech runtime.",
             IncludesSpeakerDiarization: true,
             RequiresOpenAiKey: false,
             SupportsGeneralTerms: true),
         new(
             Gpt4oTranscribeDiarizeId,
             "OpenAI GPT-4o Transcribe Diarize",
-            "Cloud transcription with built-in speaker labels. OpenAI does not accept vocabulary hints for this specialized model.",
+            "Uploads audio without spelling hints. OpenAI retires this model on 26 Feb 2027.",
             IncludesSpeakerDiarization: true,
             RequiresOpenAiKey: true,
             SupportsGeneralTerms: false),
         new(
             GptTranscribeId,
             "OpenAI GPT Transcribe + Diarization",
-            "High-accuracy, term-guided GPT Transcribe wording combined with GPT-4o speaker labels and timestamps. This uses two OpenAI transcription passes.",
+            "Two paid passes. OpenAI retires the speaker pass on 26 Feb 2027.",
+            IncludesSpeakerDiarization: true,
+            RequiresOpenAiKey: true,
+            SupportsGeneralTerms: true),
+        new(
+            HybridId,
+            "GPT Transcribe + local speakers",
+            "Local Whisper + Pyannote first. Then uploads audio to OpenAI for wording. API charges apply.",
             IncludesSpeakerDiarization: true,
             RequiresOpenAiKey: true,
             SupportsGeneralTerms: true)
@@ -57,6 +66,8 @@ public static class TranscriptionModelCatalog
         LocalWhisperPyannoteId => Resolve(LocalWhisperPyannoteId).DisplayName,
         Gpt4oTranscribeDiarizeId => Resolve(Gpt4oTranscribeDiarizeId).DisplayName,
         GptTranscribeId => Resolve(GptTranscribeId).DisplayName,
+        HybridId => Resolve(HybridId).DisplayName,
+        LiveDraftId => "OpenAI live draft",
         LegacyId => "Legacy / previous ADsum",
         _ => "Unknown transcription model"
     };

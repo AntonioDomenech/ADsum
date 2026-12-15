@@ -9,12 +9,14 @@ $SyncScript = (Resolve-Path -LiteralPath $SyncScript).Path
 $ErrorActionPreference = 'Stop'
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('adsum-sync-check-' + [guid]::NewGuid().ToString('N'))
 $source = Join-Path $testRoot 'Recordings'
-$local = Join-Path $testRoot 'Documents\Transcripts'
-$cloud = Join-Path $testRoot 'OneDrive - Example Organization\Documents\Transcripts'
+$local = Join-Path $testRoot 'Documents\ADsum5 Transcripts'
+$cloud = Join-Path $testRoot 'OneDrive - Example Organization\Documents\ADsum5 Transcripts'
 $meeting = '20260908-0000-' + ('long-meeting-name-' * 2).TrimEnd('-')
 $session = Join-Path $source $meeting
 $note = 'personal-note-11111111111111111111111111111111.md'
 $screen = 'screenshot-00-00-12-22222222222222222222222222222222.png'
+$attachment = 'attachment-55555555555555555555555555555555.pdf'
+$blocked = @('attachment-55555555555555555555555555555555.exe', 'attachment-anything.pdf', 'recording.wav', 'recording-compressed.mp3', 'settings.json')
 $transcript = 'transcription-gpt-transcribe-' + ('meeting-details-' * 2) + 'result.md'
 $utf8 = [Text.UTF8Encoding]::new($false)
 
@@ -22,16 +24,23 @@ function Write-Fixture([string]$Name, [string]$Text) {
     [IO.File]::WriteAllText((Join-Path $session $Name), $Text, $utf8)
 }
 function Invoke-CopyChain {
-    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $SyncScript -SourceRoot $source -DestinationRoot $local -LogPath (Join-Path $testRoot 'local.log') -RunOnce
+    param([switch]$Attachments)
+    $options = @()
+    if ($Attachments) { $options += '-IncludeAttachments' }
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $SyncScript -SourceRoot $source -DestinationRoot $local -LogPath (Join-Path $testRoot 'local.log') -RunOnce @options
     if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath (Join-Path $testRoot 'local.log') -Tail 10; throw 'Local copy failed.' }
-    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $SyncScript -SourceRoot $local -DestinationRoot $cloud -LogPath (Join-Path $testRoot 'cloud.log') -RunOnce
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $SyncScript -SourceRoot $local -DestinationRoot $cloud -LogPath (Join-Path $testRoot 'cloud.log') -RunOnce @options
     if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath (Join-Path $testRoot 'cloud.log') -Tail 10; throw 'Downstream copy failed.' }
+}
+function Get-FixtureFilePath([string]$Path) {
+    if ($Path.Length -ge 240) { return '\\?\' + [IO.Path]::GetFullPath($Path) }
+    return $Path
 }
 function Assert-Copies([string[]]$Names) {
     foreach ($root in @($local, $cloud)) {
         foreach ($name in $Names) {
             $original = Join-Path $session $name
-            $copy = Join-Path (Join-Path $root $meeting) $name
+            $copy = Get-FixtureFilePath (Join-Path (Join-Path $root $meeting) $name)
             if (-not (Test-Path -LiteralPath $copy)) { throw "Missing copy: $copy" }
             if ((Get-FileHash -LiteralPath $original).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) { throw "Hash mismatch: $copy" }
         }
@@ -44,12 +53,16 @@ try {
     Write-Fixture 'personal-note-draft.json' '{"Id":"33333333333333333333333333333333","Text":"Unfinished draft","OffsetSeconds":23}'
     [IO.File]::WriteAllBytes((Join-Path $session $screen), [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJZkAAAAASUVORK5CYII='))
     Write-Fixture 'personal-notes.md' "# Personal notes`n`n[Note]($note)`n`n![Screenshot]($screen)"
-    Write-Fixture 'recording.wav' 'Audio must stay in the recording folder.'
+    Write-Fixture $attachment 'A sample document.'
+    foreach ($name in $blocked) { Write-Fixture $name 'Private or unsupported.' }
+    $nested = Join-Path $session 'nested'
+    [void][IO.Directory]::CreateDirectory($nested)
+    [IO.File]::WriteAllText((Join-Path $nested 'transcription.md'), 'Do not follow nested directories.')
     Write-Fixture 'personal-note-partial.md.tmp' 'An incomplete write must not be copied.'
     Invoke-CopyChain
     Assert-Copies @($note, $screen, 'personal-notes.md', 'personal-note-draft.json')
     foreach ($root in @($local, $cloud)) {
-        if (Test-Path -LiteralPath (Join-Path (Join-Path $root $meeting) 'recording.wav')) { throw 'Audio was copied.' }
+        if (Test-Path -LiteralPath (Join-Path (Join-Path $root $meeting) $attachment)) { throw 'Attachment copied without permission.' }
         if (Get-ChildItem -LiteralPath $root -Recurse -Filter '*.tmp') { throw 'Temporary file was copied or left behind.' }
     }
     Write-Output 'PASS: notes, screenshot, notebook, and draft copy through both destinations before a transcript exists.'
@@ -66,10 +79,19 @@ try {
         if (Test-Path -LiteralPath (Join-Path $destination 'personal-note-draft.json')) { throw 'A saved draft was left in a mirror.' }
         $notebook = Get-Content -LiteralPath (Join-Path $destination 'personal-notes.md') -Raw
         foreach ($match in [regex]::Matches($notebook, '\]\(([^)]+)\)')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $destination ([uri]::UnescapeDataString($match.Groups[1].Value))))) { throw 'Broken notebook link.' }
+            if (-not (Test-Path -LiteralPath (Get-FixtureFilePath (Join-Path $destination ([uri]::UnescapeDataString($match.Groups[1].Value)))))) { throw 'Broken notebook link.' }
         }
     }
     Write-Output 'PASS: edited and new notes, existing transcript format, draft removal, long mirror paths, and notebook links.'
+
+    Invoke-CopyChain -Attachments
+    Assert-Copies @($attachment)
+    foreach ($root in @($local, $cloud)) {
+        foreach ($name in ($blocked + 'nested')) {
+            if (Test-Path -LiteralPath (Join-Path (Join-Path $root $meeting) $name)) { throw "Unexpected copy: $name" }
+        }
+    }
+    Write-Output 'PASS: attachments require opt-in. Audio, executables, settings and nested files remain private.'
 
     # Hold the app's delete lock while the copy process starts. After the
     # disposable source is removed, the waiting copy must not recreate it.
@@ -80,7 +102,7 @@ try {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($deleteMeeting.ToLowerInvariant()))).Replace('-', '') }
     finally { $sha.Dispose() }
-    $gate = [Threading.Mutex]::new($false, ('Local\ADsum.MeetingFiles.' + $hash))
+    $gate = [Threading.Mutex]::new($false, ('Local\ADsum5.MeetingFiles.' + $hash))
     $lockTaken = $gate.WaitOne(1000)
     if (-not $lockTaken) { throw 'Could not acquire deletion fixture mutex.' }
     $raceProcess = $null
@@ -109,5 +131,12 @@ finally {
     $resolvedTest = [IO.Path]::GetFullPath($testRoot)
     if (-not $resolvedTest.StartsWith($resolvedTemp, [StringComparison]::OrdinalIgnoreCase) -or
         [IO.Path]::GetFileName($resolvedTest) -notmatch '^adsum-sync-check-[0-9a-f]{32}$') { throw 'Unsafe test cleanup target.' }
+    # The PS 5.1 recursive provider cannot remove the long fixture directly.
+    foreach ($mirror in @($local, $cloud)) {
+        $fixture = [IO.Path]::GetFullPath([IO.Path]::Combine($mirror, $meeting, $transcript))
+        if (-not $fixture.StartsWith(($resolvedTest + '\'), [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe fixture path.' }
+        $ioFile = Get-FixtureFilePath $fixture
+        if (Test-Path -LiteralPath $ioFile -PathType Leaf) { Remove-Item -LiteralPath $ioFile -Force }
+    }
     if (Test-Path -LiteralPath $resolvedTest) { Remove-Item -LiteralPath $resolvedTest -Recurse -Force }
 }

@@ -54,6 +54,8 @@ public sealed class OpenAiTranscriptionService
         }
 
         var model = TranscriptionModelCatalog.Resolve(modelId);
+        if (model.Id == TranscriptionModelCatalog.HybridId)
+            throw new InvalidOperationException("Run the local speaker pass before requesting GPT wording.");
         if (!model.RequiresOpenAiKey)
         {
             throw new InvalidOperationException($"{model.DisplayName} is not an OpenAI transcription model.");
@@ -80,18 +82,17 @@ public sealed class OpenAiTranscriptionService
                     .ConfigureAwait(false);
                 return FormatDiarizedTranscript(single, wasChunked: false);
             }
-            catch (InvalidOperationException ex) when (
+            catch (OpenAiRequestException ex) when (
                 (model.Id == TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId ||
                  model.Id == TranscriptionModelCatalog.GptTranscribeId) &&
-                IsRecoverableFullRecordingError(ex))
+                ex.TrySmallerAudioFiles)
             {
                 progress?.Report("The full recording exceeded the speaker-model limit; splitting the compressed MP3");
             }
         }
 
         var tempDirectory = Path.Combine(
-            Path.GetTempPath(),
-            "ADsum",
+            AppPaths.Temporary,
             "OpenAiTranscriptionChunks",
             Guid.NewGuid().ToString("N"));
         try
@@ -111,6 +112,70 @@ public sealed class OpenAiTranscriptionService
         {
             TryDeleteDirectory(tempDirectory);
         }
+    }
+
+    internal async Task<string> TranscribeWithLocalSpeakersAsync(
+        string audioPath, string apiKey, IReadOnlyList<DiarizedTextSegment> turns,
+        IReadOnlyList<string> generalTerms, IProgress<string>? progress, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(apiKey))
+            throw new InvalidOperationException("OpenAI key is not configured.");
+        if (turns.Count == 0 || turns.Any(turn => string.IsNullOrWhiteSpace(turn.Speaker) ||
+            string.IsNullOrWhiteSpace(turn.Text) || turn.Start < TimeSpan.Zero || turn.End < turn.Start))
+            throw new InvalidDataException("Local speaker turns are unavailable. No audio was uploaded.");
+
+        var model = TranscriptionModelCatalog.Resolve(TranscriptionModelCatalog.GptTranscribeId);
+        var terms = NormalizeTerms(generalTerms);
+        async Task<string> Wording(string path, TimeSpan offset) =>
+            (await TranscribeSingleFileAsync(path, apiKey, model, terms, offset, progress, token)
+                .ConfigureAwait(false)).Text;
+
+        progress?.Report("Sending audio to GPT Transcribe for wording. Speaker labels come from this computer.");
+        if (new FileInfo(audioPath).Length <= MaxUploadBytes)
+        {
+            try
+            {
+                var wording = await Wording(audioPath, TimeSpan.Zero).ConfigureAwait(false);
+                return FormatDiarizedTranscript(CombineWording(wording, turns), wasChunked: false);
+            }
+            catch (OpenAiRequestException ex) when (ex.TrySmallerAudioFiles)
+            {
+                progress?.Report("Splitting the recording for GPT Transcribe");
+            }
+        }
+
+        // Local speaker IDs span the entire recording. Concatenate only the
+        // cloud wording so that the part boundaries never reset these IDs.
+        var temp = Path.Combine(AppPaths.Temporary, "OpenAiTranscriptionChunks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var chunks = CreateCompressedUploadChunks(audioPath, temp, token);
+            var wording = new StringBuilder();
+            foreach (var chunk in chunks)
+            {
+                token.ThrowIfCancellationRequested();
+                progress?.Report($"Transcribing MP3 part {chunk.Index} of {chunks.Count} with GPT Transcribe");
+                wording.AppendLine(await Wording(chunk.Path, chunk.Offset).ConfigureAwait(false));
+            }
+            return FormatDiarizedTranscript(CombineWording(wording.ToString(), turns), wasChunked: false);
+        }
+        finally { TryDeleteDirectory(temp); }
+    }
+
+    private static TranscriptionResponse CombineWording(string wording, IReadOnlyList<DiarizedTextSegment> turns)
+    {
+        var alignment = DiarizedTranscriptAligner.Align(wording, turns);
+        if (!alignment.UsedProportionalFallback && alignment.EmptySegments == 0 &&
+            DiarizedTranscriptAligner.HasSharedWordsInEveryTurn(turns, alignment.Segments))
+            return new TranscriptionResponse(alignment.Segments, wording, null);
+
+        // A proportional split is not evidence that someone said those words.
+        // Preserve both sources without attaching guessed words to a speaker.
+        var notice = "The two passes disagreed. Check the audio before attributing words to a speaker." +
+            "\n\nGPT Transcribe wording without speaker labels:\n" + wording.Trim() +
+            "\n\nOriginal speaker turns from the speaker pass:";
+        return new TranscriptionResponse(turns, wording, notice);
     }
 
     private async Task<string> TranscribeDiarizedChunksAsync(
@@ -219,11 +284,7 @@ public sealed class OpenAiTranscriptionService
             return new TranscriptionResponse([], "", null);
         }
 
-        var alignment = DiarizedTranscriptAligner.Align(wording.Text, speakerTranscript.Segments);
-        var notice = alignment.UsedProportionalFallback
-            ? $"GPT Transcribe remained the authoritative wording. {alignment.Reason}"
-            : null;
-        return new TranscriptionResponse(alignment.Segments, wording.Text, notice);
+        return CombineWording(wording.Text, speakerTranscript.Segments);
     }
 
     private async Task<TranscriptionResponse> TranscribeSingleFileAsync(
@@ -294,8 +355,7 @@ public sealed class OpenAiTranscriptionService
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException(
-                $"OpenAI transcription failed with {model.DisplayName}: {(int)response.StatusCode} {response.ReasonPhrase}\n{body}");
+            throw new OpenAiRequestException(response.StatusCode, body);
         }
 
         return model.Id == TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId
@@ -330,10 +390,16 @@ public sealed class OpenAiTranscriptionService
                     continue;
                 }
 
+                var speaker = ReadString(segment, "speaker");
+                var start = ReadDouble(segment, "start");
+                var end = ReadDouble(segment, "end");
+                if (string.IsNullOrWhiteSpace(speaker) || !double.IsFinite(start) || !double.IsFinite(end)
+                    || start < 0 || end < start || end >= (TimeSpan.MaxValue - offset).TotalSeconds)
+                    throw new InvalidDataException("The speaker pass returned a segment without a valid speaker or time.");
                 segments.Add(new DiarizedTextSegment(
-                    offset + TimeSpan.FromSeconds(ReadDouble(segment, "start")),
-                    offset + TimeSpan.FromSeconds(ReadDouble(segment, "end")),
-                    ReadString(segment, "speaker"),
+                    offset + TimeSpan.FromSeconds(start),
+                    offset + TimeSpan.FromSeconds(end),
+                    speaker,
                     segmentText.Trim()));
             }
         }
@@ -461,15 +527,6 @@ public sealed class OpenAiTranscriptionService
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
 
-    private static bool IsRecoverableFullRecordingError(Exception ex)
-    {
-        var message = ex.Message;
-        return (message.Contains("\"param\": \"file\"", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("\"code\": \"invalid_value\"", StringComparison.OrdinalIgnoreCase)) ||
-               (message.Contains("audio duration", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("longer than", StringComparison.OrdinalIgnoreCase));
-    }
-
     private static string FormatTimestamp(TimeSpan value) => value.TotalHours >= 1
         ? value.ToString(@"h\:mm\:ss")
         : value.ToString(@"m\:ss");
@@ -480,9 +537,9 @@ public sealed class OpenAiTranscriptionService
             : "";
 
     private static double ReadDouble(JsonElement element, string propertyName) =>
-        element.TryGetProperty(propertyName, out var value) && value.TryGetDouble(out var number)
+        element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number)
             ? number
-            : 0;
+            : double.NaN;
 
     private static string ContentTypeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {

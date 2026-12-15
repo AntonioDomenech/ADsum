@@ -3,15 +3,21 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Delete recording" Width="680" Height="710" MinWidth="560" MinHeight="560"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        Background="{StaticResource PanelBrush}" FontFamily="Segoe UI" FontSize="14">
-    <Grid Margin="24">
+        Background="White" Foreground="{StaticResource TextBrush}" FontFamily="{StaticResource BrandFont}" FontSize="14">
+    <Border Padding="24">
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,18">
-            <TextBlock Text="Delete recording" FontSize="24" FontWeight="Bold" />
+            <StackPanel Orientation="Horizontal">
+                <Border Background="#FFF0F3" Padding="11" CornerRadius="12" Margin="0,0,14,0">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource TrashIcon}" Stroke="{StaticResource DangerBrush}" Width="20" Height="20" />
+                </Border>
+                <TextBlock Text="Delete recording" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
             <TextBlock x:Name="MeetingText" TextWrapping="Wrap" Margin="0,8,0,0" />
         </StackPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -22,15 +28,15 @@
                     <CheckBox x:Name="AudioCheck" Content="Audio (original recording and compressed MP3)" IsChecked="True" Margin="0,0,0,10" Checked="Selection_Changed" Unchecked="Selection_Changed" />
                     <CheckBox x:Name="TranscriptsCheck" Content="Transcripts (all saved versions)" Margin="0,0,0,10" Checked="Selection_Changed" Unchecked="Selection_Changed" />
                     <CheckBox x:Name="MinutesCheck" Content="Generated meeting minutes" Margin="0,0,0,10" Checked="Selection_Changed" Unchecked="Selection_Changed" />
-                    <CheckBox x:Name="PersonalNotesCheck" Content="Personal notes, drafts, and screenshots" Margin="0,0,0,14" Checked="Selection_Changed" Unchecked="Selection_Changed" />
-                    <CheckBox x:Name="CopiesCheck" Content="Also delete matching copies in Documents and OneDrive"
+                    <CheckBox x:Name="PersonalNotesCheck" Content="My notes, drafts, screenshots and attached files" Margin="0,0,0,14" Checked="Selection_Changed" Unchecked="Selection_Changed" />
+                    <CheckBox x:Name="CopiesCheck" Content="Include matching ADsum 5 exports in Documents and OneDrive"
                               Checked="Selection_Changed" Unchecked="Selection_Changed" />
                 </StackPanel>
                 <RadioButton x:Name="EverythingRadio" Content="Delete everything, including exported copies"
                              FontWeight="SemiBold" Margin="0,0,0,8" Checked="Selection_Changed" />
-                <TextBlock Text="Removes this meeting's entire ADsum folder and matching meeting folders in Documents and OneDrive."
+                <TextBlock Text="Removes this ADsum 5 meeting and its matching ADsum 5 export folders. Earlier libraries are separate."
                            TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="24,0,0,16" />
-                <Border Background="{StaticResource AppBackgroundBrush}" CornerRadius="6" Padding="12">
+                <Border Background="{StaticResource AppBackgroundBrush}" CornerRadius="12" Padding="15">
                     <StackPanel>
                         <TextBlock x:Name="PreviewText" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBox x:Name="PathsText" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0"
@@ -47,4 +53,5 @@
                     Click="ConfirmButton_Click" IsEnabled="False" />
         </StackPanel>
     </Grid>
+    </Border>
 </Window>

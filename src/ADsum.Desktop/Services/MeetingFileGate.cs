@@ -13,7 +13,7 @@ internal sealed class MeetingFileGate : IDisposable
     public static MeetingFileGate Acquire(string meetingFolderName)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(meetingFolderName.ToLowerInvariant())));
-        var mutex = new Mutex(false, @"Local\ADsum.MeetingFiles." + hash);
+        var mutex = new Mutex(false, @"Local\ADsum5.MeetingFiles." + hash);
         try
         {
             bool acquired;

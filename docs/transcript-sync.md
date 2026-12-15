@@ -1,64 +1,35 @@
 # Optional copies of transcripts, notes and screenshots
 
-The Windows app does not set up scheduled copies. Run the included
-`Sync-Transcripts.ps1` only if you want to copy these files. The script includes
-personal notes, drafts and screenshots. Anyone with access to the destination
-could read them. Check your destination and any cloud sync settings first.
+The Windows app does not set up scheduled copies. Run `Sync-Transcripts.ps1` only if you want to copy sensitive meeting files. Check who can access the destination and whether Windows already syncs Documents to a cloud service.
 
-By default, the script reads `%LOCALAPPDATA%\ADsum\Recordings` and writes to
-`%USERPROFILE%\Documents\Transcripts`. For a one-time copy, open Windows
-PowerShell in the extracted folder and run the following command.
+The default source is `%LOCALAPPDATA%\ADsum5\Recordings`. The destination is `%USERPROFILE%\Documents\ADsum5 Transcripts`. For a one-time copy, open Windows PowerShell in the extracted folder.
 
 ```powershell
 .\Sync-Transcripts.ps1 -RunOnce
 ```
 
-You can specify `-SourceRoot`, `-DestinationRoot` and `-LogPath` instead.
-Choose separate folders with neither folder inside the other. Omitting `-RunOnce`
-starts a watcher which runs until you stop the script. A second stage can copy
-from the local destination to a OneDrive folder you select. OneDrive uploads
-files placed there. No cloud destination is configured by default.
+| File pattern | What gets copied |
+| --- | --- |
+| `transcription*.md` | Saved transcript versions, including live drafts |
+| `personal-note-*.md` | Note entries with timestamps and capture metadata |
+| `personal-notes.md` | The exported notebook, when present |
+| `personal-note-draft.json` | An unfinished note and its timestamp |
+| `screenshot-*.png` | Selected screen regions |
 
-Each destination preserves the source folder structure and filenames. Coverage:
+**Attached documents and images are excluded by default.** To include ADsum attachments, add `-IncludeAttachments` to the command. Use it at every stage where those files should be copied. Attachment links in a copied notebook require the matching files. The script accepts only ADsum attachment filenames with supported document and image extensions. Audio, meeting minutes, credentials, nested subfolders and temporary files are excluded.
 
-- `transcription*.md`: existing transcripts.
-- `personal-note-*.md`: saved notes and screenshot entries, including their
-  embedded recording timestamps and capture metadata.
-- `personal-notes.md`: the readable notebook exported by ADsum, when present.
-- `personal-note-draft.json`: an unfinished note and its timestamp.
-- `screenshot-*.png`: the selected screen regions.
+## Choose a destination
 
-Notes and screenshots copy even before a transcript exists. Relative notebook
-and screenshot links keep working because their target files remain together.
-Copying does not regenerate a notebook: ADsum exports it when **Open notes
-file** is used. New or edited source files update their copies.
+You can specify `-SourceRoot`, `-DestinationRoot` and `-LogPath`. Use separate, non-nested folders outside earlier ADsum profiles. Do not use junctions or symbolic links. A second stage can copy from a local mirror to a OneDrive folder you select. OneDrive uploads the files you place there.
 
-The script retains the original stability checks and SHA-256 verification. It
-waits for a file to settle, stages a verified copy with a short temporary name,
-and replaces the destination atomically. Short staging names also prevent the
-existing long meeting names from exceeding Windows PowerShell's path limit.
-Audio files, unrelated files, and unfinished `.tmp` writes are excluded.
+Omit `-RunOnce` to watch until you stop the script. File events trigger copying. A recovery scan runs every 30 seconds. The log defaults to `%LOCALAPPDATA%\ADsum5\TranscriptSync`. Logs can contain meeting names. Protect them like other meeting data.
 
-File events trigger copying; a 30-second recovery scan catches missed changes.
-Saved/discarded drafts are removed from the mirror when their source meeting
-folder still exists and its draft has gone. Other deletions are not propagated.
-A renamed meeting is copied under its new name; older mirror folders are kept,
-as in the original copy process.
+The script keeps the meeting folder structure. It waits for a stable file, verifies the staged copy with SHA-256 and replaces an existing copy atomically. The script can copy notes and screenshots before transcription. It does not generate a notebook.
 
-ADsum 4.1.0 can explicitly delete selected files or entire meetings, with an option
-to include matching exported copies. The app and both copy stages share a named
-per-meeting lock, so a copy already in progress finishes before deletion; a later
-copy sees the missing source and skips it. Deploy the updated sync script with
-the app and restart any running copy tasks. Automatic copying still does not
-propagate general deletions. Transient draft cleanup continues to follow the
-source draft's save/discard state.
+## Deletions
 
-If you run scheduled copies, update the script and restart your own tasks.
-Check the log for the coverage and watcher entries. The default log is in
-%LOCALAPPDATA%\ADsum\TranscriptSync.
+Saving or discarding a draft removes that draft from a mirror if the source meeting folder still exists. Other source deletions are not automatically propagated. Renaming a meeting can leave an older mirror folder behind.
 
-Run `tests/Test-TranscriptSync.ps1` for isolated checks using Windows PowerShell
-5.1, the same host used by the installed tasks. The checks cover both copy
-stages, notes before transcription, updates, screenshots, drafts, notebook
-links, long paths, and excluded audio/temporary files. Test data is removed
-from its dedicated temporary folder on completion.
+The v5 delete dialog can include matching exported files in supported locations. Review its preview carefully. Extra custom destinations and earlier copies may remain. The app and script use the same per-meeting lock to keep a copy from restoring a just-deleted file.
+
+For isolated checks, run `tests\Test-TranscriptSync.ps1` under Windows PowerShell 5.1. It exercises two destinations, edits, drafts, screenshots, long paths, attachment opt-in, excluded files and concurrent deletion using temporary data.

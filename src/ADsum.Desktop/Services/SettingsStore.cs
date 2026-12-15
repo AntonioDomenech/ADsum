@@ -10,11 +10,11 @@ public sealed class SettingsStore
     private readonly string _settingsPath;
     private AppSettings _settings;
 
-    public SettingsStore()
+    public SettingsStore() : this(Path.Combine(AppPaths.Profile, "settings.json")) { }
+
+    internal SettingsStore(string settingsPath)
     {
-        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ADsum");
-        Directory.CreateDirectory(directory);
-        _settingsPath = Path.Combine(directory, "settings.json");
+        _settingsPath = settingsPath;
         _settings = Load();
     }
 
@@ -29,19 +29,65 @@ public sealed class SettingsStore
 
     public bool HasOpenAiKey => !string.IsNullOrWhiteSpace(OpenAiKey);
 
+    public bool HasSavedKey => !string.IsNullOrWhiteSpace(_settings.OpenAiKey);
+
+    // Separate opt-in from the model used for completed files. A saved key
+    // or a previous cloud transcription is never consent to stream audio.
+    public bool LiveTranscription => _settings.LiveTranscription;
+
+    public string LiveModel => _settings.LiveModel == OpenAiLiveTranscription.WhisperModel
+        ? OpenAiLiveTranscription.WhisperModel : OpenAiLiveTranscription.Model;
+
+    public string CaptionDelay => OpenAiLiveTranscription.CaptionDelay(_settings.CaptionDelay);
+
+    public void SetCaptionDelay(string delay) =>
+        Save(_settings with { CaptionDelay = OpenAiLiveTranscription.CaptionDelay(delay) });
+
+    public void SetLiveModel(string model) =>
+        Save(_settings with { LiveModel = model == OpenAiLiveTranscription.WhisperModel ? model : OpenAiLiveTranscription.Model });
+
+    // A user action copies only the chosen setting. Never inherit consent to stream.
+    private static AppSettings ReadPrevious()
+    {
+        var path = Path.Combine(AppPaths.PreviousProfile, "settings.json");
+        if (!File.Exists(path) || AppPaths.HasLink(path))
+            throw new InvalidOperationException("No ADsum 4.1 settings were found on this PC.");
+        return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path))
+            ?? throw new InvalidOperationException("The earlier settings could not be read.");
+    }
+
+    public static IReadOnlyList<string> PreviousTerms() =>
+        ParseGeneralTerms(string.Join(Environment.NewLine, ReadPrevious().GeneralTerms ?? []));
+
+    public void CopyPreviousKey()
+    {
+        var key = Unprotect(ReadPrevious().OpenAiKey);
+        if (string.IsNullOrWhiteSpace(key))
+            throw new InvalidOperationException("No saved key was available for this Windows account.");
+        Save(_settings with { OpenAiKey = Protect(key), LiveTranscription = false });
+    }
+
     public bool UseLocalTopicNaming => IsTruthy(FindSetting("ADSUM_LOCAL_TOPIC_ONLY"));
 
-    public void SaveOpenAiKey(string key)
+    public void SaveOpenAiKey(string? key, bool enableLive = false)
     {
-        _settings.OpenAiKey = Protect(key);
-        Save();
+        Save(_settings with
+        {
+            OpenAiKey = string.IsNullOrWhiteSpace(key) ? null : Protect(key),
+            LiveTranscription = !string.IsNullOrWhiteSpace(key) && (enableLive || _settings.LiveTranscription)
+        });
     }
+
+    public void SetLiveTranscription(bool enabled) =>
+        Save(_settings with { LiveTranscription = enabled });
 
     public void SaveGeneralSettings(string transcriptionModelId, IEnumerable<string> generalTerms)
     {
-        _settings.TranscriptionModelId = TranscriptionModelCatalog.Resolve(transcriptionModelId).Id;
-        _settings.GeneralTerms = NormalizeTerms(generalTerms).ToList();
-        Save();
+        Save(_settings with
+        {
+            TranscriptionModelId = TranscriptionModelCatalog.Resolve(transcriptionModelId).Id,
+            GeneralTerms = NormalizeTerms(generalTerms).ToList()
+        });
     }
 
     public static IReadOnlyList<string> ParseGeneralTerms(string text)
@@ -84,9 +130,12 @@ public sealed class SettingsStore
         }
     }
 
-    private void Save()
+    private void Save(AppSettings settings)
     {
-        File.WriteAllText(_settingsPath, JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true }));
+        AppPaths.RequireWritable(_settingsPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+        MeetingTextFile.Replace(_settingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
+        _settings = settings;
     }
 
     private static string Protect(string value)
@@ -124,15 +173,22 @@ public sealed class SettingsStore
             }
         }
 
-        foreach (var path in DotEnvCandidates())
+        foreach (var path in DotEnvCandidates().Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var name in names)
+            try
             {
-                var value = ReadDotEnvValue(path, name);
-                if (value is not null)
+                foreach (var name in names)
                 {
-                    return value;
+                    var value = ReadDotEnvValue(path, name);
+                    if (value is not null)
+                    {
+                        return value;
+                    }
                 }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // An unreadable optional .env file cannot block local recording.
             }
         }
         return null;
@@ -180,8 +236,8 @@ public sealed class SettingsStore
     private static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static IReadOnlyList<string> NormalizeTerms(IEnumerable<string> values) => values
+        .Where(value => !string.IsNullOrWhiteSpace(value))
         .Select(value => value.Trim())
-        .Where(value => value.Length > 0)
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
 
@@ -191,9 +247,14 @@ public sealed class SettingsStore
          value.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
          value.Equals("on", StringComparison.OrdinalIgnoreCase));
 
-    private sealed class AppSettings
+    private sealed record AppSettings
     {
         public string? OpenAiKey { get; set; }
+
+        public bool LiveTranscription { get; set; }
+        public string? LiveModel { get; set; }
+
+        public string? CaptionDelay { get; set; }
 
         public string? TranscriptionModelId { get; set; }
 

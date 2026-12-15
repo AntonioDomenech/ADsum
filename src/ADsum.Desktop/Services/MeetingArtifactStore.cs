@@ -8,7 +8,58 @@ public static class MeetingArtifactStore
     public const string RecordingFileName = "recording.wav";
     public const string LegacyTranscriptFileName = "transcription.md";
     public const string LegacyMinutesFileName = "meeting-minutes.md";
+    public const string LiveDraftFileName = "transcription-live-draft.md";
     private const int MaxSlugLength = 80;
+
+    // Keep provenance in the Markdown file. The library already shows the
+    // title, date and model, so open the preview at the first spoken words.
+    internal static string TranscriptBody(string markdown)
+    {
+        if (!markdown.StartsWith("# Live transcript — ", StringComparison.Ordinal) &&
+            !markdown.StartsWith("# Speaker Transcript - ", StringComparison.Ordinal))
+        {
+            return markdown;
+        }
+        const string marker = "\n## Transcript";
+        var start = markdown.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0) return markdown;
+        var body = markdown[(start + marker.Length)..].Trim();
+        return markdown.AsSpan(0, start).Contains("\nPartial draft.", StringComparison.Ordinal)
+            ? $"Partial draft. Some speech may be missing.{Environment.NewLine}{Environment.NewLine}{body}"
+            : body;
+    }
+
+    internal static RecordingResult SaveLiveDraft(RecordingResult result, LiveDraft draft, bool allowRename = true)
+    {
+        AppPaths.RequireWritable(result.SessionDirectory);
+        var text = draft.ToText();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return result;
+        }
+
+        var name = allowRename && NeedsGeneratedTopic(result.Name)
+            ? MeetingTopicFallback.FromTranscript(text, result.StartedAt)
+            : result.Name;
+        var header = new StringBuilder()
+            .AppendLine($"# Live transcript — {name}")
+            .AppendLine()
+            .AppendLine($"Recorded: {result.StartedAt:yyyy-MM-dd HH:mm}")
+            .AppendLine($"Transcription model: {draft.Model}")
+            .AppendLine("Source: live microphone and system audio. Times are approximate. No speaker labels.")
+            .AppendLine(draft.IsPartial
+                ? "Partial draft. Some speech may be missing. Transcribe the saved recording for a complete version."
+                : "Live draft. Transcribe the saved recording separately for speaker labels.")
+            .AppendLine().AppendLine("## Transcript").AppendLine();
+        var path = Path.Combine(result.SessionDirectory, LiveDraftFileName);
+        path = MeetingTextFile.SaveVersion(path, header.AppendLine(text).ToString());
+        result = result with { TranscriptPath = path };
+        if (name != result.Name)
+        {
+            result = MoveToTopicDirectory(result, name);
+        }
+        return RenameRecordingForTopic(result);
+    }
 
     public static RecordingResult SaveTranscript(RecordingResult result, string transcript, string? generatedTopic = null)
     {
@@ -29,6 +80,7 @@ public static class MeetingArtifactStore
         IReadOnlyList<string> generalTerms,
         string? generatedTopic = null)
     {
+        AppPaths.RequireWritable(result.SessionDirectory);
         if (!string.IsNullOrWhiteSpace(generatedTopic))
         {
             result = MoveToTopicDirectory(result, generatedTopic.Trim());
@@ -41,22 +93,21 @@ public static class MeetingArtifactStore
         var savedCompressedPath = File.Exists(currentCompressedPath)
             ? currentCompressedPath
             : compressedAudioPath;
-        File.WriteAllText(
-            path,
-            BuildTranscriptMarkdown(result, transcript, model, savedCompressedPath, generalTerms),
-            Encoding.UTF8);
+        path = MeetingTextFile.SaveVersion(path,
+            BuildTranscriptMarkdown(result, transcript, model, savedCompressedPath, generalTerms));
         return result with { TranscriptPath = path };
     }
 
     public static RecordingResult SaveMinutes(RecordingResult result, string minutesMarkdown)
     {
+        AppPaths.RequireWritable(result.SessionDirectory);
         var topic = NeedsGeneratedTopic(result.Name)
             ? ExtractMarkdownTitle(minutesMarkdown) ?? result.Name
             : result.Name;
         result = MoveToTopicDirectory(result, topic);
         result = RenameRecordingForTopic(result);
         var path = Path.Combine(result.SessionDirectory, NotesFileNameForTopic(result.Name));
-        File.WriteAllText(path, minutesMarkdown.Trim() + Environment.NewLine, Encoding.UTF8);
+        path = MeetingTextFile.SaveVersion(path, minutesMarkdown.Trim() + Environment.NewLine);
         return result with { MinutesPath = path };
     }
 
@@ -132,20 +183,16 @@ public static class MeetingArtifactStore
             return result;
         }
 
-        if (!File.Exists(target))
+        if (File.Exists(target)) return result;
+        AppPaths.RequireWritable(result.MixedPath);
+        AppPaths.RequireWritable(target);
+        try
         {
-            try
-            {
-                File.Move(result.MixedPath, target);
-            }
-            catch (IOException)
-            {
-                return result;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return result;
-            }
+            File.Move(result.MixedPath, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return result;
         }
 
         return result with
@@ -224,6 +271,11 @@ public static class MeetingArtifactStore
         builder.AppendLine($"Duration: {result.Duration.TotalMinutes:F1} minutes");
         builder.AppendLine($"Transcription model: {model.DisplayName} ({model.Id})");
         builder.AppendLine($"Speaker diarization: {(model.IncludesSpeakerDiarization ? "included" : "not available in this model")}");
+        if (model.Id == TranscriptionModelCatalog.HybridId)
+        {
+            builder.AppendLine("Transcription pipeline: GPT Transcribe wording checked against local Whisper + Pyannote turns");
+            builder.AppendLine("Speaker and timestamp source: local Whisper + Pyannote");
+        }
         if (model.Id == TranscriptionModelCatalog.GptTranscribeId)
         {
             builder.AppendLine(

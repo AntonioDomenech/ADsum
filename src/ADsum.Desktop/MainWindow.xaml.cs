@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using ADsum.Desktop.Services;
 
@@ -9,831 +11,476 @@ namespace ADsum.Desktop;
 
 public partial class MainWindow : Window
 {
+    private enum RecorderPhase { Idle, Starting, Recording, Testing, Saving }
+
     private readonly AudioDeviceService _devices = new();
-    private readonly SettingsStore _settings = new();
     private readonly MeetingRecorder _recorder = new();
     private readonly RecordingMossResourceCoordinator _recordingResources = RecordingMossResourceCoordinator.Shared;
     private readonly AudioCompressionService _compression = new();
     private readonly TranscriptionRouter _transcription;
     private readonly OpenAiMeetingMinutesService _minutes = new();
-    private readonly MeetingLibraryService _library = new();
-    private readonly DispatcherTimer _timer;
+    private readonly MeetingLibraryService _library;
+    private readonly MeetingLibraryService? _previous;
+    private static readonly TimeSpan MeterCadence = TimeSpan.FromMilliseconds(100);
+    private readonly DispatcherTimer _timer = new() { Interval = MeterCadence };
     private readonly Dictionary<string, MeetingJob> _meetingJobs = new(StringComparer.OrdinalIgnoreCase);
+    private SettingsStore _settings = null!;
     private RecordingResult? _lastResult;
-    private bool _isRecorderBusy;
-    private bool _syncingModelSelection;
-    private bool _renderingLibrarySelection;
+    private RecorderPhase _phase;
+    private bool _ready;
+    private bool _refreshingDevices;
     private bool _compressionMigrationActive;
-    private string? _deletingMeetingDirectory;
+    private bool _closeAfterSave;
+    private bool _closed;
+    private bool _hasLiveText;
+    private long _displayedSecond;
 
-    public MainWindow()
+    public MainWindow() : this(new MeetingLibraryService()) { }
+
+    internal MainWindow(MeetingLibraryService library, SettingsStore? initialSettings = null, MeetingLibraryService? previous = null)
     {
+        _library = library;
+        _previous = previous;
+        // Start blocking work before building the visual tree. Loaded applies
+        // the results in the first layout if ready, and never waits on the UI
+        // thread for a driver, the settings file or Windows key protection.
+        var devices = ScanDevicesAsync();
+        var settings = Task.Run(() =>
+        {
+            var store = initialSettings ?? new SettingsStore();
+            return (Store: store, KeyAvailable: store.HasOpenAiKey);
+        });
         _transcription = new TranscriptionRouter(_recordingResources, compression: _compression);
         InitializeComponent();
-        RecordCapturePanel.RecordingOffset = () => _recorder.IsRecording ? _recorder.Elapsed : null;
-        RecordCapturePanel.FindTranscript += seconds => FindCaptureInTranscript(TranscriptBox, RecordReviewTabs, seconds);
-        LibraryCapturePanel.FindTranscript += seconds => FindCaptureInTranscript(LibraryTranscriptBox, LibraryReviewTabs, seconds);
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        ReviewSearch.Attach(TranscriptBox, ReviewTurns);
+        LibraryFind.Attach(LibraryTranscriptBox, LibraryTurns);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        SizeChanged += (_, _) => FitWindow();
+        SourceInitialized += (_, _) =>
+        {
+            if (ShowInTaskbar) WindowPlacement.FitToCurrentWorkArea(this);
+        };
+        StateChanged += (_, _) =>
+        {
+            SetDisplayCadence();
+            FollowLiveIfVisible();
+        };
         _timer.Tick += Timer_Tick;
-        Loaded += MainWindow_Loaded;
+        LiveList.ItemsSource = _liveLines;
         MicrophoneCombo.SelectionChanged += DeviceCombo_SelectionChanged;
         OutputCombo.SelectionChanged += DeviceCombo_SelectionChanged;
-    }
-
-    private void MainWindow_Loaded(object sender, RoutedEventArgs e)
-    {
-        WindowPlacement.FitToCurrentWorkArea(this);
-        SessionNameBox.Text = "";
-        KeyStateText.Text = _settings.HasOpenAiKey ? "OpenAI key configured" : "OpenAI key not configured";
-        InitializeGeneralSettings();
-        RefreshDevices();
-        RefreshLibrary();
+        Loaded += InitializeRecorder;
         UpdateUiState();
-        _ = RunLibraryCompressionMigrationAsync();
-    }
 
-    private void RefreshDevices()
-    {
-        var microphones = _devices.GetMicrophones();
-        var outputs = _devices.GetRenderDevices();
-
-        MicrophoneCombo.ItemsSource = microphones;
-        OutputCombo.ItemsSource = outputs;
-        MicrophoneCombo.SelectedItem = microphones.FirstOrDefault(device => device.IsDefault) ?? microphones.FirstOrDefault();
-        OutputCombo.SelectedItem = outputs.FirstOrDefault(device => device.IsDefault) ?? outputs.FirstOrDefault();
-        UpdateWarnings();
-    }
-
-    private async void TestButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (!FlushCaptureDraft()) return;
-        await RunRecorderActionAsync(async () =>
+        async void InitializeRecorder(object sender, RoutedEventArgs e)
         {
-            await _recordingResources.BeginRecordingAsync();
+            Loaded -= InitializeRecorder;
+            var refresh = RefreshDevicesAsync(devices);
             try
             {
-                _lastResult = null;
-                ClearReviewNotes();
-                RenderResult(null);
-                ResultText.Text = "Running 6 second device test. Speak into the mic and confirm you hear the tone.";
-                await _recorder.RunDeviceTestAsync(
-                    SessionNameBox.Text,
-                    SelectedMicrophoneId(),
-                    SelectedOutputId(),
-                    TimeSpan.FromSeconds(6));
-                _lastResult = _recorder.LastResult;
-                RenderResult(_lastResult);
+                var initial = await settings;
+                if (_closed) return;
+                _settings = initial.Store;
+                _hasKey = initial.KeyAvailable;
+                InitializeGeneralSettings();
+                _ready = true;
+                LiveToggle.IsChecked = _hasKey && _settings.LiveTranscription;
+                UpdateKeyState();
+                UpdateLivePane();
             }
-            finally
+            catch (Exception ex)
             {
-                _recordingResources.EndRecording();
+                ShowError(ex.Message, "Unable to load recording settings");
             }
-        });
+            await refresh;
+            UpdateUiState();
+        }
     }
 
-    private async void RecordButton_Click(object sender, RoutedEventArgs e)
+    private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_isRecorderBusy || _recorder.IsRecording)
-        {
-            return;
-        }
+        // The title bar and taskbar can leave less than our smallest layout
+        // on a scaled laptop. Only shrink when the compact layout cannot fit.
+        var scale = Math.Min(e.NewSize.Width / 860, e.NewSize.Height / 570);
+        AppWorkspace.LayoutTransform = scale is > 0 and < 1
+            ? new ScaleTransform(scale, scale) : Transform.Identity;
+    }
 
-        if (!FlushCaptureDraft()) return;
+    private void FitWindow()
+    {
+        // Keep both the transport and consent switch visible on scaled laptop
+        // displays. In compact mode the device actions move into the heading.
+        var compact = ActualHeight < 810;
+        var small = ActualHeight < 695;
+        SetupTitle.Text = compact && ActualWidth < 1000 ? "Setup" : "Recording setup";
+        SetupColumn.Width = new GridLength(ActualWidth < 1000 ? 288 : 334);
+        LibraryColumn.Width = new GridLength(ActualWidth < 1000 ? 262 : 324);
+        LivePaneTitle.FontSize = ActualWidth < 1020 ? 16 : 19;
+        CopyCaption.Visibility = ActualWidth < 1020 ? Visibility.Collapsed : Visibility.Visible;
+        RecordModelDescription.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+        LibraryModelDescription.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+        CaptionsLabel.Visibility = ActualWidth < 1020 ? Visibility.Collapsed : Visibility.Visible;
+        CaptionsIcon.Margin = ActualWidth < 1020 ? default : new Thickness(0, 0, 8, 0);
+        ConsoleRow.Height = new GridLength(small ? 94 : compact ? 112 : 148);
+        ConsoleGap.Height = new GridLength(compact ? 14 : 20);
+        MainTabs.Padding = compact || ActualWidth < 1000 ? new Thickness(18, 14, 18, 16) : new Thickness(28, 24, 28, 26);
+        EmptyIllustration.Height = small ? 0 : compact ? 94 : 140;
+        SetupPanel.Padding = small ? new Thickness(17, 10, 17, 10) : compact ? new Thickness(20, 15, 20, 15) : new Thickness(23, 21, 23, 21);
+        InputFields.Margin = new Thickness(0, small ? 8 : compact ? 14 : 21, 0, 0);
+        TitleLabel.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+        var spacing = small ? 10 : compact ? 14 : 19;
+        SessionNameBox.Margin = new Thickness(0, small ? 0 : 7, 0, spacing);
+        SystemLabel.Margin = new Thickness(0, spacing, 0, 0);
+        MicrophoneCombo.Margin = OutputCombo.Margin = LiveExplanation.Margin = new Thickness(0, small ? 4 : 8, 0, 0);
+        SessionNameBox.MinHeight = MicrophoneCombo.MinHeight = OutputCombo.MinHeight = small ? 34 : compact ? 38 : 41;
+        Grid.SetRow(AudioActions, compact ? 0 : 2);
+        AudioActions.HorizontalAlignment = compact ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+        AudioActions.Width = compact ? 84 : double.NaN;
+        AudioActions.Margin = compact ? default : new Thickness(0, 16, 0, 0);
+        RefreshButton.Padding = TestButton.Padding = compact ? new Thickness(6) : new Thickness(15, 8, 15, 8);
+        TestIcon.Margin = RefreshIcon.Margin = compact ? default : new Thickness(0, 0, 9, 0);
+        RefreshCaption.Visibility = TestCaption.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        SetupRule.Margin = new Thickness(0, small ? 9 : compact ? 14 : 20, 0, small ? 9 : compact ? 14 : 20);
+    }
 
-        _isRecorderBusy = true;
+    private Task<(IReadOnlyList<AudioDeviceInfo> Inputs, IReadOnlyList<AudioDeviceInfo> Outputs)> ScanDevicesAsync() =>
+        Task.Run(() => (_devices.GetMicrophones(), _devices.GetRenderDevices()));
+
+    private async Task RefreshDevicesAsync(
+        Task<(IReadOnlyList<AudioDeviceInfo> Inputs, IReadOnlyList<AudioDeviceInfo> Outputs)>? scan = null)
+    {
+        if (_refreshingDevices || _phase != RecorderPhase.Idle) return;
+        _refreshingDevices = true;
+        var microphone = MicrophoneCombo.SelectedValue as string;
+        var output = OutputCombo.SelectedValue as string;
+        DeviceStatus.Text = "Finding audio devices…";
         UpdateUiState();
         try
         {
-            await _recordingResources.BeginRecordingAsync();
-            try
-            {
-                _recorder.Start(SessionNameBox.Text, SelectedMicrophoneId(), SelectedOutputId());
-            }
-            catch
-            {
-                _recordingResources.EndRecording();
-                throw;
-            }
-            _lastResult = null;
-            ClearReviewNotes();
-            RenderResult(null);
-            ResultText.Text = "Recording...";
-            RecordReviewTabs.SelectedIndex = 0;
-            _timer.Start();
-            UpdateUiState();
+            var devices = await (scan ?? ScanDevicesAsync());
+            if (_closed) return;
+            SelectDevice(MicrophoneCombo, devices.Inputs, microphone);
+            SelectDevice(OutputCombo, devices.Outputs, output);
+            DeviceStatus.Text = HasDevices ? "" : "Connect a microphone and an output device, then refresh.";
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            MessageBox.Show(this, ex.Message, "Unable to start recording", MessageBoxButton.OK, MessageBoxImage.Error);
+            DeviceStatus.Text = "Windows couldn't list audio devices. Check sound settings and refresh.";
         }
         finally
         {
-            _isRecorderBusy = false;
+            _refreshingDevices = false;
             UpdateUiState();
         }
     }
 
-    private async void StopButton_Click(object sender, RoutedEventArgs e)
+    private static void SelectDevice(ComboBox combo, IReadOnlyList<AudioDeviceInfo> devices, string? id)
     {
-        // Draft failures are reported without preventing the user from stopping audio.
-        FlushCaptureDraft();
-        RecordingResult? completed = null;
+        combo.ItemsSource = devices;
+        combo.SelectedItem = devices.FirstOrDefault(device => device.Id == id)
+            ?? devices.FirstOrDefault(device => device.IsDefault) ?? devices.FirstOrDefault();
+    }
+
+    private bool HasDevices => MicrophoneCombo.SelectedItem is AudioDeviceInfo && OutputCombo.SelectedItem is AudioDeviceInfo;
+
+    private void DeviceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        MicrophoneWarningText.Text = (MicrophoneCombo.SelectedItem as AudioDeviceInfo)?.Warning ?? "";
+        var warning = (OutputCombo.SelectedItem as AudioDeviceInfo)?.Warning;
+        OutputWarningText.Text = warning == MicrophoneWarningText.Text ? "" : warning ?? "";
+    }
+
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshDevicesAsync();
+
+    private async void TestButton_Click(object sender, RoutedEventArgs e) => await StartAsync(test: true);
+    private async void RecordButton_Click(object sender, RoutedEventArgs e) => await StartAsync(test: false);
+
+    private async Task StartAsync(bool test)
+    {
+        if (_phase != RecorderPhase.Idle || !_ready || _refreshingDevices || !HasDevices ||
+            _deleting is not null || IsEditingBusy || !FlushDraft()) return;
+        var name = SessionNameBox.Text;
+        var microphone = (string)MicrophoneCombo.SelectedValue;
+        var output = (string)OutputCombo.SelectedValue;
+        var stream = !test && LiveToggle.IsChecked == true;
+        var key = stream ? _settings.OpenAiKey : null;
+        if (stream && string.IsNullOrWhiteSpace(key))
+        {
+            ShowKeySetup(forLive: true);
+            return;
+        }
+
+        StopPlayback();
+        var previousEditor = _editor?.SessionDirectory;
+        _editor?.SetSession(null);
+        _phase = test ? RecorderPhase.Testing : RecorderPhase.Starting;
+        DeviceStatus.Text = "";
+        UpdateUiState();
+        var feed = stream ? new LiveAudioFeed() : null;
         try
         {
-            _lastResult = _recorder.Stop();
-            completed = _lastResult;
+            await _recordingResources.BeginRecordingAsync();
+            if (test)
+            {
+                BeginSessionDisplay();
+                SetDisplayCadence();
+                var result = await Task.Run(() => _recorder.RunDeviceTestAsync(
+                    "Audio test", microphone, output, TimeSpan.FromSeconds(6)));
+                ShowRecording(result, null, (result.Microphone.Peak > 0.003f, result.System.Peak > 0.003f) switch
+                {
+                    (true, true) => "Both sources detected. Play the test to check the balance.",
+                    (false, true) => "System audio detected. Check your microphone and speak during the next test.",
+                    (true, false) => "Microphone detected. Check that you can hear the test tone.",
+                    _ => "No sound detected. Check both device selections and test again."
+                });
+            }
+            else
+            {
+                await Task.Run(() => _recorder.Start(name, microphone, output, feed));
+                _phase = RecorderPhase.Recording;
+                SetDisplayCadence();
+                if (feed is not null)
+                {
+                    try { _live = new OpenAiLiveTranscription(feed, key!, _settings.LiveModel, _settings.CaptionDelay); }
+                    catch
+                    {
+                        feed.Complete();
+                        LiveToggle.IsChecked = false;
+                        DeviceStatus.Text = "Live transcription could not start. Recording locally.";
+                    }
+                }
+                BeginSessionDisplay();
+                if (_recorder.ActiveSessionDirectory is { } active) EditMeeting(active, recording: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (_phase == RecorderPhase.Recording)
+                DeviceStatus.Text = "Audio is still recording. Check the notes and live panels.";
+            else
+            {
+                feed?.Complete();
+                if (previousEditor is not null) EditMeeting(previousEditor, recording: false);
+                ShowError(ex.Message, "Unable to start recording");
+            }
+        }
+        finally
+        {
+            if (_phase != RecorderPhase.Recording)
+            {
+                FinishCapture();
+            }
+            UpdateUiState();
+        }
+    }
+
+    private async void StopButton_Click(object sender, RoutedEventArgs e) => await StopRecordingAsync();
+
+    private async Task StopRecordingAsync()
+    {
+        if (_phase != RecorderPhase.Recording) return;
+        _phase = RecorderPhase.Saving;
+        _captions?.Close();
+        UpdateUiState();
+        UpdateLivePane();
+        RecordingResult? recording = null;
+        LiveDraft? draft = null;
+        try
+        {
+            // Final WAV mixing and metrics can take time on a long call.
+            // Drain the socket concurrently, with a bounded wait for the last words.
+            var mix = Task.Run(_recorder.Stop);
+            var finalText = _live?.FinishAsync();
+            var canRename = FlushDraft();
+            if (_editor is { IsAttaching: true } editor)
+            {
+                try { await editor.PendingAttachment; }
+                catch { /* The editor reports copy failures independently. */ }
+            }
+            if (finalText is not null)
+            {
+                try { draft = await finalText; }
+                catch
+                {
+                    draft = _live!.Transcript.Snapshot() with { IsPartial = true, Model = _settings.LiveModel };
+                }
+            }
+            recording = await mix;
+            var message = "Recording saved";
+            if (draft is { Lines.Count: > 0 })
+            {
+                try
+                {
+                    var original = recording;
+                    recording = await Task.Run(() => MeetingArtifactStore.SaveLiveDraft(original, draft, canRename));
+                    MoveCaptureSession(original.SessionDirectory, recording.SessionDirectory);
+                    message = draft.IsPartial
+                        ? "Partial live draft saved. Transcribe the audio for a complete version."
+                        : "Live draft saved without speaker labels";
+                }
+                catch (Exception ex)
+                {
+                    _closeAfterSave = false;
+                    message = "Audio saved. Copy the draft below before starting another recording.";
+                    ShowError(ex.Message, "Could not save live text");
+                }
+            }
+            else if (draft is not null)
+            {
+                message = draft.IsPartial
+                    ? "Audio saved. Live transcription was interrupted. You can transcribe the recording below."
+                    : "Audio saved. No speech was transcribed.";
+            }
+            ShowRecording(recording, draft, message);
+        }
+        catch (Exception ex)
+        {
+            _closeAfterSave = false;
+            if (draft is { Lines.Count: > 0 })
+            {
+                // A failed disk write must not discard text already on screen.
+                LivePane.Visibility = Visibility.Collapsed;
+                ReviewPane.Visibility = Visibility.Visible;
+                _hasLiveText = true;
+                ResultText.Text = "Unsaved live draft";
+                ResultText.ToolTip = null;
+                ReviewTabs.SelectedIndex = 0;
+                TranscriptStateText.Text = "Copy the text before starting another recording.";
+                ReviewSearch.Load(draft.ToText(), true);
+                MinutesBox.Text = "Notes unavailable";
+            }
+            ShowError(ex.Message, "Unable to finish recording");
+        }
+        finally
+        {
+            _live?.Dispose();
+            _live = null;
+            FinishCapture();
+            UpdateUiState();
+            UpdateLivePane();
+        }
+
+        if (recording is not null)
+        {
+            await EnsureRecordingCompressedAsync(recording);
+        }
+        if (_closeAfterSave)
+        {
+            Close();
+        }
+    }
+
+    private void FinishCapture()
+    {
+        _timer.Stop();
+        MicLevelBar.Value = SystemLevelBar.Value = 0;
+        Signal.Reset();
+        _recordingResources.EndRecording();
+        _phase = RecorderPhase.Idle;
+    }
+
+    private void SetDisplayCadence()
+    {
+        if (_phase is not (RecorderPhase.Recording or RecorderPhase.Testing) ||
+            (WindowState == WindowState.Minimized && _captions is null))
+        {
             _timer.Stop();
-            MicLevelBar.Value = 0;
-            SystemLevelBar.Value = 0;
-            ElapsedText.Text = "00:00";
-            RenderResult(_lastResult);
-            RefreshLibrary(_lastResult.SessionDirectory);
-            UpdateUiState();
+            return;
         }
-        catch (Exception ex)
+        // The small return-to-recorder clock only changes once a second.
+        // Leave recording and network clocks independent of this UI timer.
+        var interval = RecorderVisible || _captions is not null ? MeterCadence : TimeSpan.FromSeconds(1);
+        if (_timer.Interval != interval) _timer.Interval = interval;
+        if (!_timer.IsEnabled) _timer.Start();
+    }
+
+    private static double MeterValue(float level) =>
+        Math.Round(Math.Min(1, Math.Sqrt(level) * 3) * 128) / 128;
+
+    private void Timer_Tick(object? sender, EventArgs e)
+    {
+        if (_phase is RecorderPhase.Recording or RecorderPhase.Testing)
         {
-            MessageBox.Show(this, ex.Message, "Unable to stop recording", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        finally
-        {
-            if (!_recorder.IsRecording)
+            // A minimized recorder should not draw a waveform 10 times per
+            // second. The caption clock still needs to keep time independently.
+            if (RecorderVisible)
             {
-                _recordingResources.EndRecording();
+                MicLevelBar.Value = MeterValue(_recorder.MicrophoneLevel);
+                SystemLevelBar.Value = MeterValue(_recorder.SystemLevel);
+                Signal.Push(Math.Max(MicLevelBar.Value, SystemLevelBar.Value));
+            }
+            var elapsed = _recorder.Elapsed;
+            var second = elapsed.Ticks / TimeSpan.TicksPerSecond;
+            if (second != _displayedSecond && WindowState != WindowState.Minimized)
+            {
+                _displayedSecond = second;
+                ElapsedText.Text = FormatTime(elapsed);
+            }
+            if (_recorder.CaptureWarning is { } warning && DeviceStatus.Text != warning)
+            {
+                DeviceStatus.Text = warning;
             }
         }
-
-        if (completed is not null)
+        if (_live is not null && (RecorderVisible || _captions is not null))
         {
-            await EnsureRecordingCompressedAsync(completed);
+            RefreshLiveText();
         }
     }
 
-    private async void TranscribeButton_Click(object sender, RoutedEventArgs e)
+    private static string FormatTime(TimeSpan time) => $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
+
+    private void ShowRecording(RecordingResult result, LiveDraft? draft, string message, bool editingNotes = false)
     {
-        var source = _lastResult;
-        if (source?.MixedPath is not { } audioPath || !File.Exists(audioPath))
-        {
-            MessageBox.Show(this, "Record audio before transcribing.", "No audio", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var model = SelectedTranscriptionModel();
-        if (!EnsureModelCanRun(model))
-        {
-            return;
-        }
-        var apiKey = _settings.OpenAiKey;
-        var notesModel = _settings.NotesModel;
-        var generalTerms = _settings.GeneralTerms;
-        string transcript = "";
-        string? compressedAudioPath = null;
-        string? generatedTopic = null;
-        var usedLocalTopicFallback = false;
-        await RunMeetingJobAsync(
-            source,
-            "Creating transcript",
-            onStarted: () =>
-            {
-                if (!IsDisplayedLastResult(source.SessionDirectory))
-                {
-                    return;
-                }
-
-                TranscriptBox.Text = $"Preparing {model.DisplayName}...";
-                MinutesBox.Text = "Transcript is being created. Notes are separate.";
-            },
-            action: async progress =>
-            {
-                var run = await _transcription.TranscribeAsync(
-                    audioPath,
-                    model,
-                    generalTerms,
-                    apiKey,
-                    progress);
-                transcript = run.Text;
-                compressedAudioPath = run.CompressedAudioPath;
-                if (MeetingArtifactStore.NeedsGeneratedTopic(source.Name))
-                {
-                    if (_settings.UseLocalTopicNaming)
-                    {
-                        generatedTopic = MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
-                        usedLocalTopicFallback = true;
-                        progress.Report("Naming meeting locally");
-                    }
-                    else
-                    {
-                        try
-                        {
-                            generatedTopic = await _minutes.CreateTopicAsync(transcript, apiKey, notesModel, progress);
-                        }
-                        catch
-                        {
-                            generatedTopic = MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
-                            usedLocalTopicFallback = true;
-                            progress.Report("Naming meeting locally");
-                        }
-                    }
-                }
-            },
-            onSuccess: () =>
-            {
-                var result = MeetingArtifactStore.SaveTranscript(
-                    source,
-                    transcript,
-                    model,
-                    compressedAudioPath,
-                    generalTerms,
-                    generatedTopic);
-                if (ReplaceLastResultIfMatching(source.SessionDirectory, result))
-                {
-                    TranscriptBox.Text = string.IsNullOrWhiteSpace(transcript) ? "(No text returned.)" : transcript.Trim();
-                    TranscriptStateText.Text = usedLocalTopicFallback
-                        ? $"Done with {model.DisplayName} - named locally"
-                        : $"Done with {model.DisplayName}";
-                }
-
-                RefreshLibraryAfterJob(source.SessionDirectory, result.SessionDirectory);
-            });
-    }
-
-    private async void CreateNotesButton_Click(object sender, RoutedEventArgs e)
-    {
-        var source = _lastResult;
-        if (source?.TranscriptPath is not { } transcriptPath || !File.Exists(transcriptPath))
-        {
-            MessageBox.Show(this, "Create a transcript before generating notes.", "No transcript", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var apiKey = _settings.OpenAiKey;
-        var notesModel = _settings.NotesModel;
-        string minutes = "";
-        await RunMeetingJobAsync(
-            source,
-            "Creating notes",
-            onStarted: () =>
-            {
-                if (IsDisplayedLastResult(source.SessionDirectory))
-                {
-                    MinutesBox.Text = "Generating meeting notes...";
-                }
-            },
-            action: async progress =>
-            {
-                var transcript = File.ReadAllText(transcriptPath);
-                minutes = await _minutes.CreateMinutesAsync(transcript, apiKey, notesModel, progress);
-            },
-            onSuccess: () =>
-            {
-                var result = MeetingArtifactStore.SaveMinutes(source, minutes);
-                if (ReplaceLastResultIfMatching(source.SessionDirectory, result))
-                {
-                    MinutesBox.Text = minutes.Trim();
-                    TranscriptBox.Text = ReadTextPreview(result.TranscriptPath, "No transcript saved for this meeting.");
-                    TranscriptStateText.Text = "Done";
-                }
-
-                RefreshLibraryAfterJob(source.SessionDirectory, result.SessionDirectory);
-            });
-    }
-
-    private void SaveKeyButton_Click(object sender, RoutedEventArgs e)
-    {
-        var key = ApiKeyBox.Password.Trim();
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            MessageBox.Show(this, "Paste your OpenAI key before saving.", "Missing key", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        _settings.SaveOpenAiKey(key);
-        ApiKeyBox.Clear();
-        KeyStateText.Text = "OpenAI key configured";
-    }
-
-    private void InitializeGeneralSettings()
-    {
-        _syncingModelSelection = true;
-        try
-        {
-            RecordModelCombo.ItemsSource = TranscriptionModelCatalog.All;
-            LibraryModelCombo.ItemsSource = TranscriptionModelCatalog.All;
-            GeneralModelCombo.ItemsSource = TranscriptionModelCatalog.All;
-            var selected = _settings.SelectedTranscriptionModel;
-            RecordModelCombo.SelectedItem = selected;
-            LibraryModelCombo.SelectedItem = selected;
-            GeneralModelCombo.SelectedItem = selected;
-            GeneralTermsBox.Text = string.Join(Environment.NewLine, _settings.GeneralTerms);
-            UpdateModelDescriptions(selected);
-        }
-        finally
-        {
-            _syncingModelSelection = false;
-        }
-    }
-
-    private void TranscriptionModelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingModelSelection || sender is not ComboBox combo || combo.SelectedItem is not TranscriptionModelOption selected)
-        {
-            return;
-        }
-
-        _syncingModelSelection = true;
-        try
-        {
-            RecordModelCombo.SelectedItem = selected;
-            LibraryModelCombo.SelectedItem = selected;
-            GeneralModelCombo.SelectedItem = selected;
-            _settings.SaveGeneralSettings(selected.Id, _settings.GeneralTerms);
-            UpdateModelDescriptions(selected);
-            GeneralSettingsStateText.Text = $"Default model saved: {selected.DisplayName}";
-        }
-        finally
-        {
-            _syncingModelSelection = false;
-        }
-    }
-
-    private void SaveGeneralButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var terms = SettingsStore.ParseGeneralTerms(GeneralTermsBox.Text);
-            var model = SelectedTranscriptionModel();
-            _settings.SaveGeneralSettings(model.Id, terms);
-            GeneralTermsBox.Text = string.Join(Environment.NewLine, terms);
-            GeneralSettingsStateText.Text = $"Saved {terms.Count} term{(terms.Count == 1 ? "" : "s")} for every compatible transcription.";
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Unable to save general settings", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
+        _lastResult = result;
+        EditMeeting(result.SessionDirectory, recording: false);
+        _hasLiveText = draft is { Lines.Count: > 0 };
+        if (!editingNotes && _phase != RecorderPhase.Testing) SessionNameBox.Clear();
+        ElapsedText.Text = FormatTime(result.Duration);
+        LivePane.Visibility = Visibility.Collapsed;
+        ReviewPane.Visibility = Visibility.Visible;
+        ReviewTabs.SelectedIndex = 0;
+        ResultText.Text = result.Name;
+        ResultText.ToolTip = result.SessionDirectory;
+        TranscriptStateText.Text = editingNotes || _recorder.CaptureWarning is null ? message : "A device disconnected. Check the saved audio.";
+        ReviewSearch.Load(_hasLiveText ? draft!.ToText() :
+            "Choose a model below to create a speaker transcript from the saved audio.", _hasLiveText);
+        MinutesBox.Text = "Create minutes from a saved transcript using OpenAI.";
+        if (!editingNotes) RefreshLibraryAfterJob(result.SessionDirectory, result.SessionDirectory);
     }
 
     private async void CompressLibraryButton_Click(object sender, RoutedEventArgs e) =>
         await RunLibraryCompressionMigrationAsync();
 
-    private TranscriptionModelOption SelectedTranscriptionModel() =>
-        (TranscriptionModelOption?)RecordModelCombo.SelectedItem ?? _settings.SelectedTranscriptionModel;
-
-    private void UpdateModelDescriptions(TranscriptionModelOption model)
-    {
-        var description = $"{model.CapabilitySummary}. {model.Description}";
-        RecordModelDescription.Text = description;
-        LibraryModelDescription.Text = description;
-        GeneralModelDescription.Text = description;
-    }
-
-    private bool EnsureModelCanRun(TranscriptionModelOption model)
-    {
-        if (!model.RequiresOpenAiKey || _settings.HasOpenAiKey)
-        {
-            return true;
-        }
-
-        MessageBox.Show(
-            this,
-            $"{model.DisplayName} needs an OpenAI API key. Save the key in the Record tab first.",
-            "OpenAI key required",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
-        return false;
-    }
-
-    private void RefreshButton_Click(object sender, RoutedEventArgs e) => RefreshDevices();
-
-    private void LibraryRefreshButton_Click(object sender, RoutedEventArgs e) => RefreshLibrary();
-
-    private void MainTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (ReferenceEquals(e.Source, MainTabs) && MainTabs.SelectedIndex == 1)
-        {
-            FlushCaptureDraft();
-            RefreshLibrary(SelectedLibraryMeeting()?.DirectoryPath);
-        }
-    }
-
-    private void LibraryList_SelectionChanged(object sender, SelectionChangedEventArgs e) => RenderLibrarySelection(SelectedLibraryMeeting());
-
-    private void OpenFolderButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_lastResult?.SessionDirectory is null || !Directory.Exists(_lastResult.SessionDirectory))
-        {
-            return;
-        }
-
-        OpenPath(_lastResult.SessionDirectory);
-    }
-
-    private void OpenRecordingButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_lastResult?.MixedPath is not null && File.Exists(_lastResult.MixedPath))
-        {
-            OpenPath(_lastResult.MixedPath);
-        }
-    }
-
-    private void OpenMinutesButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_lastResult?.MinutesPath is not null && File.Exists(_lastResult.MinutesPath))
-        {
-            OpenPath(_lastResult.MinutesPath);
-        }
-    }
-
-    private void OpenTranscriptButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_lastResult?.TranscriptPath is not null && File.Exists(_lastResult.TranscriptPath))
-        {
-            OpenPath(_lastResult.TranscriptPath);
-        }
-    }
-
-    private void LibraryOpenFolderButton_Click(object sender, RoutedEventArgs e)
-    {
-        var item = SelectedLibraryMeeting();
-        if (item is not null && Directory.Exists(item.DirectoryPath))
-        {
-            OpenPath(item.DirectoryPath);
-        }
-    }
-
-    private void LibraryOpenRecordingButton_Click(object sender, RoutedEventArgs e)
-    {
-        var item = SelectedLibraryMeeting();
-        if (item?.RecordingPath is not null && File.Exists(item.RecordingPath))
-        {
-            OpenPath(item.RecordingPath);
-        }
-    }
-
-    private async void LibraryDeleteButton_Click(object sender, RoutedEventArgs e)
-    {
-        var item = SelectedLibraryMeeting();
-        if (item is null || DeletionBlockedReason(item) is not null) return;
-
-        if (!FlushCaptureDraft()) return;
-        var deletion = new MeetingDeletionService(_library.RootDirectory);
-        var dialog = new DeleteRecordingDialog(item, deletion) { Owner = this };
-        if (dialog.ShowDialog() != true || dialog.Plan is not { } plan) return;
-
-        // A modal confirmation pumps the dispatcher; check again in case work started or finished.
-        if (DeletionBlockedReason(item) is { } reason)
-        {
-            MessageBox.Show(this, reason, "Recording is busy", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-        if (!FlushCaptureDraft()) return;
-
-        var displayedInRecorder = IsDisplayedLastResult(item.DirectoryPath);
-        if (SamePath(RecordCapturePanel.SessionDirectory, item.DirectoryPath))
-            RecordCapturePanel.SetSession(null);
-
-        var key = NormalizedPath(item.DirectoryPath);
-        _deletingMeetingDirectory = item.DirectoryPath;
-        _meetingJobs.Add(key, new MeetingJob("Deleting recording", "Moving to Recycle Bin"));
-        LibraryActionStatus.Text = $"Moving \"{item.Topic}\" to the Recycle Bin...";
-        UpdateUiState();
-        try
-        {
-            var result = await Task.Run(() => deletion.Execute(plan));
-            if (displayedInRecorder && result.Moved > 0)
-            {
-                _lastResult = null;
-                ClearReviewNotes();
-                RenderResult(null);
-            }
-            var movedText = $"{result.Moved} item{(result.Moved == 1 ? "" : "s")} moved to the Recycle Bin.";
-            LibraryActionStatus.Text = result.Cancelled ? $"Deletion stopped. {movedText}" :
-                result.Error is not null ? $"Deletion was not completed. {movedText}" : movedText;
-            if (result.Error is not null)
-                MessageBox.Show(this, $"{movedText}\n\nCould not delete:\n{result.Error}", "Deletion not completed",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        catch (Exception ex)
-        {
-            LibraryActionStatus.Text = "The recording could not be deleted.";
-            MessageBox.Show(this, ex.Message, "Unable to delete recording", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        finally
-        {
-            _meetingJobs.Remove(key);
-            _deletingMeetingDirectory = null;
-            if (displayedInRecorder) RenderResult(_lastResult);
-            RefreshLibrary();
-            UpdateUiState();
-        }
-    }
-
-    private string? DeletionBlockedReason(MeetingLibraryItem? item)
-    {
-        if (item is null) return "Select a recording first.";
-        if (_deletingMeetingDirectory is not null) return "Wait for the current deletion to finish.";
-        if (_recorder.IsRecording || _isRecorderBusy) return "Stop recording or testing devices before deleting a recording.";
-        if (_compressionMigrationActive) return "Wait for the saved-recording compression check to finish.";
-        if (ScreenCaptureService.IsSelecting) return "Finish or cancel the screenshot first.";
-        if (IsMeetingJobActive(item.DirectoryPath)) return "Wait for this recording's current job to finish.";
-        if (!Directory.Exists(item.DirectoryPath)) return "This recording folder no longer exists. Refresh the Library.";
-        return null;
-    }
-
-    private async void LibraryTranscribeButton_Click(object sender, RoutedEventArgs e)
-    {
-        var item = SelectedLibraryMeeting();
-        if (item?.RecordingPath is null || !File.Exists(item.RecordingPath))
-        {
-            MessageBox.Show(this, "Select a saved meeting with a recording first.", "No recording", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var source = RecordingResultFromLibraryItem(item);
-        var audioPath = source.MixedPath!;
-        var model = SelectedTranscriptionModel();
-        if (!EnsureModelCanRun(model))
-        {
-            return;
-        }
-        var apiKey = _settings.OpenAiKey;
-        var notesModel = _settings.NotesModel;
-        var generalTerms = _settings.GeneralTerms;
-        string transcript = "";
-        string? compressedAudioPath = null;
-        string? generatedTopic = null;
-        await RunMeetingJobAsync(
-            source,
-            "Creating transcript",
-            onStarted: () =>
-            {
-                if (!IsSelectedLibraryMeeting(source.SessionDirectory))
-                {
-                    return;
-                }
-
-                LibraryTranscriptBox.Text = $"Preparing {model.DisplayName}...";
-                LibraryMinutesBox.Text = "Transcript is being created. Notes are separate.";
-            },
-            action: async progress =>
-            {
-                var run = await _transcription.TranscribeAsync(
-                    audioPath,
-                    model,
-                    generalTerms,
-                    apiKey,
-                    progress);
-                transcript = run.Text;
-                compressedAudioPath = run.CompressedAudioPath;
-                if (MeetingArtifactStore.NeedsGeneratedTopic(source.Name))
-                {
-                    if (_settings.UseLocalTopicNaming)
-                    {
-                        generatedTopic = MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
-                        progress.Report("Naming meeting locally");
-                    }
-                    else
-                    {
-                        try
-                        {
-                            generatedTopic = await _minutes.CreateTopicAsync(transcript, apiKey, notesModel, progress);
-                        }
-                        catch
-                        {
-                            generatedTopic = MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
-                            progress.Report("Naming meeting locally");
-                        }
-                    }
-                }
-            },
-            onSuccess: () =>
-            {
-                var result = MeetingArtifactStore.SaveTranscript(
-                    source,
-                    transcript,
-                    model,
-                    compressedAudioPath,
-                    generalTerms,
-                    generatedTopic);
-                if (IsSelectedLibraryMeeting(source.SessionDirectory))
-                {
-                    LibraryTranscriptBox.Text = string.IsNullOrWhiteSpace(transcript) ? "(No text returned.)" : transcript.Trim();
-                }
-
-                ReplaceLastResultIfMatching(source.SessionDirectory, result);
-                RefreshLibraryAfterJob(source.SessionDirectory, result.SessionDirectory);
-            });
-    }
-
-    private async void LibraryCreateNotesButton_Click(object sender, RoutedEventArgs e)
-    {
-        var item = SelectedLibraryMeeting();
-        var transcriptVersion = SelectedLibraryTranscriptVersion();
-        if (item is null || transcriptVersion is null || !File.Exists(transcriptVersion.Path))
-        {
-            MessageBox.Show(this, "Create a transcript before generating notes.", "No transcript", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var source = RecordingResultFromLibraryItem(item, requireRecording: false, transcriptPath: transcriptVersion.Path);
-        var transcriptPath = transcriptVersion.Path;
-        var apiKey = _settings.OpenAiKey;
-        var notesModel = _settings.NotesModel;
-        string minutes = "";
-        await RunMeetingJobAsync(
-            source,
-            "Creating notes",
-            onStarted: () =>
-            {
-                if (IsSelectedLibraryMeeting(source.SessionDirectory))
-                {
-                    LibraryMinutesBox.Text = "Generating meeting notes...";
-                }
-            },
-            action: async progress =>
-            {
-                var transcript = File.ReadAllText(transcriptPath);
-                minutes = await _minutes.CreateMinutesAsync(transcript, apiKey, notesModel, progress);
-            },
-            onSuccess: () =>
-            {
-                var result = MeetingArtifactStore.SaveMinutes(source, minutes);
-                if (IsSelectedLibraryMeeting(source.SessionDirectory))
-                {
-                    LibraryMinutesBox.Text = minutes.Trim();
-                    LibraryTranscriptBox.Text = ReadTextPreview(result.TranscriptPath, "No transcript saved for this meeting.");
-                }
-
-                ReplaceLastResultIfMatching(source.SessionDirectory, result);
-                RefreshLibraryAfterJob(source.SessionDirectory, result.SessionDirectory);
-            });
-    }
-
-    private void LibraryOpenMinutesButton_Click(object sender, RoutedEventArgs e)
-    {
-        var item = SelectedLibraryMeeting();
-        if (item?.MinutesPath is not null && File.Exists(item.MinutesPath))
-        {
-            OpenPath(item.MinutesPath);
-        }
-    }
-
-    private void LibraryOpenTranscriptButton_Click(object sender, RoutedEventArgs e)
-    {
-        var transcriptVersion = SelectedLibraryTranscriptVersion();
-        if (transcriptVersion is not null && File.Exists(transcriptVersion.Path))
-        {
-            OpenPath(transcriptVersion.Path);
-        }
-    }
-
-    private void LibraryTranscriptVersionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_renderingLibrarySelection)
-        {
-            return;
-        }
-
-        RenderSelectedLibraryTranscript();
-        UpdateLibrarySelectionState(SelectedLibraryMeeting());
-    }
-
-    private void DeviceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateWarnings();
-
-    private void Timer_Tick(object? sender, EventArgs e)
-    {
-        MicLevelBar.Value = Math.Min(1, Math.Sqrt(_recorder.MicrophoneLevel) * 3);
-        SystemLevelBar.Value = Math.Min(1, Math.Sqrt(_recorder.SystemLevel) * 3);
-        ElapsedText.Text = _recorder.Elapsed.ToString(@"mm\:ss");
-    }
-
-    private void RenderResult(RecordingResult? result)
-    {
-        RecordCapturePanel.SetSession(_recorder.ActiveSessionDirectory ?? result?.SessionDirectory);
-        if (result is null)
-        {
-            ResultText.Text = "No recording yet.";
-            UpdateLastRecordingButtons();
-            return;
-        }
-
-        ResultText.Text =
-            $"{result.Name}\n" +
-            $"{result.Duration.TotalSeconds:F1}s · " +
-            $"Recording: {FormatMetrics(result.Mixed)}\n" +
-            $"Transcript: {SavedState(result.TranscriptPath)}\n" +
-            $"Minutes: {SavedState(result.MinutesPath)}\n" +
-            $"Folder: {result.SessionDirectory}";
-        UpdateLastRecordingButtons();
-    }
-
-    private static string FormatMetrics(TrackMetrics metrics)
-    {
-        if (metrics.Path is null)
-        {
-            return "missing";
-        }
-        return $"{metrics.Duration.TotalSeconds:F1}s, peak {metrics.Peak:F3}, rms {metrics.Rms:F3}";
-    }
-
-    private static string SavedState(string? path) => !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? "saved" : "not created";
-
-    private string SelectedMicrophoneId() => ((AudioDeviceInfo?)MicrophoneCombo.SelectedItem)?.Id ?? string.Empty;
-
-    private string SelectedOutputId() => ((AudioDeviceInfo?)OutputCombo.SelectedItem)?.Id ?? string.Empty;
-
-    private void UpdateWarnings()
-    {
-        MicrophoneWarningText.Text = ((AudioDeviceInfo?)MicrophoneCombo.SelectedItem)?.Warning ?? "";
-        OutputWarningText.Text = ((AudioDeviceInfo?)OutputCombo.SelectedItem)?.Warning ?? "";
-    }
-
-    private async Task RunRecorderActionAsync(Func<Task> action)
-    {
-        if (_isRecorderBusy || _recorder.IsRecording)
-        {
-            return;
-        }
-
-        _isRecorderBusy = true;
-        UpdateUiState();
-        try
-        {
-            await action();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "ADsum", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        finally
-        {
-            _isRecorderBusy = false;
-            UpdateUiState();
-        }
-    }
-
-    private async Task EnsureRecordingCompressedAsync(RecordingResult source)
-    {
-        if (source.MixedPath is null || !File.Exists(source.MixedPath))
-        {
-            return;
-        }
-
-        await RunMeetingJobAsync(
-            source,
-            "Compressing audio",
-            onStarted: () =>
-            {
-                if (IsDisplayedLastResult(source.SessionDirectory))
-                {
-                    TranscriptStateText.Text = "Creating compressed MP3";
-                }
-            },
-            action: async progress =>
-            {
-                await _compression.EnsureCompressedAsync(source.MixedPath, progress);
-            },
-            onSuccess: () =>
-            {
-                if (IsDisplayedLastResult(source.SessionDirectory))
-                {
-                    TranscriptStateText.Text = "Compressed MP3 ready";
-                }
-                RefreshLibraryAfterJob(source.SessionDirectory, source.SessionDirectory);
-            });
-    }
-
     private async Task RunLibraryCompressionMigrationAsync()
     {
-        if (_compressionMigrationActive || _deletingMeetingDirectory is not null)
-        {
-            return;
-        }
-
+        if (_compressionMigrationActive || _deleting is not null || _phase != RecorderPhase.Idle || _meetingJobs.Count > 0) return;
+        StopPlayback();
         _compressionMigrationActive = true;
         UpdateUiState();
-        CompressionStateText.Text = "Checking saved recordings...";
+        CompressLibraryButton.IsEnabled = false;
+        CompressionStateText.Text = "Checking saved recordings…";
+        var acceptingProgress = 1;
         try
         {
-            var acceptingProgress = 1;
             var progress = new Progress<string>(message =>
             {
-                // Progress<T> posts callbacks to the WPF dispatcher. For a very fast idempotent
-                // recheck, the final queued item message can otherwise run after the Ready text
-                // below and make a completed migration look as though it is still active.
                 if (Volatile.Read(ref acceptingProgress) == 1)
                 {
                     CompressionStateText.Text = message;
                 }
             });
-            var result = await _compression.CompressLibraryAsync(_library.RootDirectory, progress);
+            var result = await Task.Run(() => _compression.CompressLibraryAsync(_library.RootDirectory, progress));
             Volatile.Write(ref acceptingProgress, 0);
             CompressionStateText.Text = result.Failed == 0
-                ? $"Ready: {result.Converted} MP3 files created, {result.Reused} already current, {result.Total} recordings checked."
-                : $"Finished with {result.Failed} problem{(result.Failed == 1 ? "" : "s")}: {result.Converted} created, {result.Reused} already current. Originals were preserved.";
-            RefreshLibrary(SelectedLibraryMeeting()?.DirectoryPath);
+                ? $"{result.Total} checked   ·   {result.Converted} created   ·   {result.Reused} current"
+                : $"{result.Failed} failed. Originals were preserved.";
+            InvalidateLibrary();
         }
         catch (Exception ex)
         {
-            CompressionStateText.Text = $"Compression check stopped: {ex.Message}";
+            Volatile.Write(ref acceptingProgress, 0);
+            CompressionStateText.Text = $"Check stopped. {ex.Message}";
         }
         finally
         {
@@ -842,429 +489,187 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RunMeetingJobAsync(
-        RecordingResult source,
-        string operation,
-        Action onStarted,
-        Func<IProgress<string>, Task> action,
-        Action onSuccess)
-    {
-        var key = NormalizedPath(source.SessionDirectory);
-        if (_meetingJobs.TryGetValue(key, out var existingJob))
-        {
-            MessageBox.Show(
-                this,
-                $"This meeting is already busy: {existingJob.Operation}. You can start work on a different recording while it finishes.",
-                "Meeting already processing",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            return;
-        }
-
-        var job = new MeetingJob(operation, "Starting");
-        _meetingJobs.Add(key, job);
-
-        try
-        {
-            onStarted();
-            UpdateUiState();
-            var progress = new Progress<string>(message =>
-            {
-                job.Status = message;
-                UpdateUiState();
-            });
-            await Task.Run(() => action(progress));
-            job.Status = "Done";
-            UpdateUiState();
-            RecordCapturePanel.Flush();
-            onSuccess();
-        }
-        catch (OperationCanceledException)
-        {
-            job.Status = "Cancelled";
-            UpdateUiState();
-        }
-        catch (Exception ex)
-        {
-            job.Status = "Failed";
-            UpdateUiState();
-            if (IsDisplayedLastResult(source.SessionDirectory))
-            {
-                TranscriptStateText.Text = "Failed";
-            }
-            MessageBox.Show(this, ex.Message, $"ADsum - {operation}", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        finally
-        {
-            _meetingJobs.Remove(key);
-            UpdateUiState();
-        }
-    }
-
     private void UpdateUiState()
     {
-        UpdateHeaderState();
+        if (_closed) return;
+        var idle = _phase == RecorderPhase.Idle && !_closeAfterSave && _deleting is null;
+        var available = idle && !_refreshingDevices && _ready;
+        var recording = _phase == RecorderPhase.Recording;
+        var active = recording || _phase == RecorderPhase.Saving;
+        SessionNameBox.IsEnabled = idle;
+        MicrophoneCombo.IsEnabled = OutputCombo.IsEnabled = RefreshButton.IsEnabled = available;
+        TestButton.IsEnabled = RecordButton.IsEnabled = available && HasDevices && !IsEditingBusy;
+        RecordingNotes.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        SetupPanel.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        LibrarySource.IsEnabled = LibraryList.IsEnabled = LibrarySearch.IsEnabled = _deleting is null;
+        LibraryRefreshButton.IsEnabled = _deleting is null && _libraryScan is null;
+        _editor?.SetBusy(_phase is RecorderPhase.Starting or RecorderPhase.Saving or RecorderPhase.Testing ||
+            _deleting is not null || _editor.SessionDirectory is { } editing && _meetingJobs.ContainsKey(editing));
+        LiveDelayChoice.IsEnabled = LiveModelChoice.IsEnabled = PreviousKeyButton.IsEnabled = idle && _ready;
+        PreviousTermsButton.IsEnabled = _ready;
+        RecordButton.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        StopButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        StopButton.IsEnabled = recording;
+        RecordCaption.Text = _phase == RecorderPhase.Testing ? "Testing audio…" :
+            _phase == RecorderPhase.Starting ? "Starting…" : "Start recording";
+        StopCaption.Text = recording ? "Stop recording" : "Saving…";
+        TimeCaption.Text = idle && _lastResult is not null ? "Last recording" : "Elapsed time";
+        LiveToggle.IsEnabled = LiveSetupButton.IsEnabled = idle && _ready;
+        ApiKeyBox.IsEnabled = SaveKeyButton.IsEnabled = RemoveKeyButton.IsEnabled = idle && _ready;
+        SaveGeneralButton.IsEnabled = _ready;
+        CompressLibraryButton.IsEnabled = idle && !_compressionMigrationActive && _meetingJobs.Count == 0;
 
-        var deleting = _deletingMeetingDirectory is not null;
-        var recorderControlsEnabled = !deleting && !_isRecorderBusy && !_recorder.IsRecording;
-        RefreshButton.IsEnabled = recorderControlsEnabled;
-        TestButton.IsEnabled = recorderControlsEnabled;
-        RecordButton.IsEnabled = recorderControlsEnabled;
-        StopButton.IsEnabled = _recorder.IsRecording;
-        SaveKeyButton.IsEnabled = true;
-        SaveGeneralButton.IsEnabled = true;
-        CompressLibraryButton.IsEnabled = !deleting && !_compressionMigrationActive;
-        LibraryRefreshButton.IsEnabled = !deleting;
-        LibraryList.IsEnabled = !deleting;
-
-        UpdateLastRecordingButtons();
-        RecordCapturePanel.SetBusy(deleting || _isRecorderBusy ||
-            RecordCapturePanel.SessionDirectory is { } captureDirectory && IsMeetingJobActive(captureDirectory));
-        LibraryCapturePanel.SetBusy(deleting || SelectedLibraryMeeting() is { } captureMeeting && IsMeetingJobActive(captureMeeting.DirectoryPath));
-        UpdateVisibleLastJobStatus();
-        UpdateLibrarySelectionState(SelectedLibraryMeeting());
-    }
-
-    private void UpdateHeaderState()
-    {
-        var recorderState = _recorder.IsRecording
-            ? "Recording"
-            : _isRecorderBusy
-                ? "Testing devices"
-                : "Idle";
-        StateText.Text = _meetingJobs.Count switch
+        StateDot.Fill = BrushFor(recording ? "DangerBrush" : available && HasDevices ? "SuccessBrush" : "MutedBrush");
+        StateText.Text = _phase switch
         {
-            0 => recorderState,
-            1 => $"{recorderState} - 1 background job",
-            _ => $"{recorderState} - {_meetingJobs.Count} background jobs"
+            RecorderPhase.Starting => "Starting…",
+            RecorderPhase.Testing => "Testing audio…",
+            RecorderPhase.Saving => "Saving recording…",
+            RecorderPhase.Recording => "Recording",
+            _ when _refreshingDevices || !_ready => "Finding devices…",
+            _ when !HasDevices => "Check audio devices",
+            _ when _meetingJobs.Count > 0 => $"{_meetingJobs.Count} background {(_meetingJobs.Count == 1 ? "job" : "jobs")}",
+            _ => "Ready to record"
         };
-    }
 
-    private void UpdateLastRecordingButtons()
-    {
         var result = _lastResult;
-        var meetingIsBusy = _deletingMeetingDirectory is not null || result is not null && IsMeetingJobActive(result.SessionDirectory);
-        TranscribeButton.IsEnabled = !meetingIsBusy && result?.MixedPath is not null && File.Exists(result.MixedPath);
-        CreateNotesButton.IsEnabled = !meetingIsBusy && result?.TranscriptPath is not null && File.Exists(result.TranscriptPath);
-        OpenFolderButton.IsEnabled = !meetingIsBusy && result is not null && Directory.Exists(result.SessionDirectory);
-        OpenRecordingButton.IsEnabled = !meetingIsBusy && result?.MixedPath is not null && File.Exists(result.MixedPath);
-        OpenTranscriptButton.IsEnabled = !meetingIsBusy && result?.TranscriptPath is not null && File.Exists(result.TranscriptPath);
-        OpenMinutesButton.IsEnabled = !meetingIsBusy && result?.MinutesPath is not null && File.Exists(result.MinutesPath);
+        var busy = _deleting is not null || IsEditingBusy || _compressionMigrationActive ||
+            result is not null && _meetingJobs.ContainsKey(result.SessionDirectory);
+        TranscribeButton.IsEnabled = !busy && result?.MixedPath is not null;
+        CreateNotesButton.IsEnabled = !busy && result?.TranscriptPath is not null;
+        OpenFolderButton.IsEnabled = result is not null;
+        OpenRecordingButton.IsEnabled = idle && !busy && result?.MixedPath is not null;
+        ReviewTurns.Tag = OpenRecordingButton.IsEnabled;
+        OpenTranscriptButton.IsEnabled = result?.TranscriptPath is not null;
+        OpenMinutesButton.IsEnabled = result?.MinutesPath is not null;
+        UpdateRecordingShortcut();
+        UpdateReviewActions();
+        UpdateLibrarySelectionState();
     }
 
-    private void UpdateVisibleLastJobStatus()
+    private void UpdateRecordingShortcut()
     {
-        if (_lastResult is not null && TryGetMeetingJob(_lastResult.SessionDirectory, out var job))
-        {
-            TranscriptStateText.Text = $"{job.Operation}: {job.Status}";
-        }
+        var shortcut = _phase == RecorderPhase.Recording && MainTabs.SelectedIndex != 0;
+        StatusPanel.Visibility = shortcut ? Visibility.Collapsed : Visibility.Visible;
+        BackToRecording.Visibility = shortcut ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void ClearReviewNotes()
+    private void UpdateReviewActions()
     {
-        TranscriptStateText.Text = "Ready";
-        TranscriptBox.Text = "Record audio, then create a transcript.";
-        MinutesBox.Text = "Create a transcript, then create notes.";
+        var notes = ReviewTabs.SelectedIndex == 1;
+        var personal = ReviewTabs.SelectedIndex == 2;
+        ReviewProcessing.Visibility = personal ? Visibility.Collapsed : Visibility.Visible;
+        ReviewActions.Visibility = personal ? Visibility.Collapsed : Visibility.Visible;
+        OpenMinutesButton.Visibility = notes ? Visibility.Visible : Visibility.Collapsed;
+        OpenTranscriptButton.Visibility = notes ? Visibility.Collapsed : Visibility.Visible;
+        CopyReviewButton.IsEnabled = notes ? OpenMinutesButton.IsEnabled : _hasLiveText || OpenTranscriptButton.IsEnabled;
     }
 
-    private void RefreshLibrary(string? preferredDirectory = null)
+    private void ReviewTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_deletingMeetingDirectory is not null) return;
-        var selectedDirectory = preferredDirectory ?? SelectedLibraryMeeting()?.DirectoryPath;
-        var meetings = _library.GetMeetings();
-        LibraryList.ItemsSource = meetings;
-        LibraryCountText.Text = meetings.Count == 1 ? "1 meeting" : $"{meetings.Count} meetings";
-
-        var selected = !string.IsNullOrWhiteSpace(selectedDirectory)
-            ? meetings.FirstOrDefault(item => SamePath(item.DirectoryPath, selectedDirectory))
-            : null;
-        selected ??= meetings.FirstOrDefault();
-        LibraryList.SelectedItem = selected;
-        RenderLibrarySelection(selected);
+        if (IsInitialized && e.Source == ReviewTabs) UpdateReviewActions();
     }
 
-    private void RenderLibrarySelection(MeetingLibraryItem? item)
+    private void CloseReview_Click(object sender, RoutedEventArgs e)
     {
-        _renderingLibrarySelection = true;
+        if (_phase != RecorderPhase.Idle || IsEditingBusy || !FlushDraft()) return;
+        StopPlayback();
+        _editor?.SetSession(null);
+        BeginSessionDisplay();
+        UpdateUiState();
+        SessionNameBox.Focus();
+    }
+
+    private Brush BrushFor(string key) => (Brush)FindResource(key);
+
+    private void OpenFolderButton_Click(object sender, RoutedEventArgs e) => OpenPath(_lastResult?.SessionDirectory);
+    private void OpenRecordingButton_Click(object sender, RoutedEventArgs e) => PlaySelected();
+    private void OpenMinutesButton_Click(object sender, RoutedEventArgs e) => OpenPath(_lastResult?.MinutesPath);
+    private void OpenTranscriptButton_Click(object sender, RoutedEventArgs e) => OpenPath(_lastResult?.TranscriptPath);
+    private void ShowRecord_Click(object sender, RoutedEventArgs e) => MainTabs.SelectedIndex = 0;
+
+    private void OpenPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
         try
         {
-        LibraryCapturePanel.SetSession(item?.DirectoryPath, readOnly: true);
-        LibraryCapturePanel.RefreshEntries();
-        if (item is null)
-        {
-            LibraryTitleText.Text = "No meetings found";
-            LibraryDetailsText.Text = $"ADsum will list saved meetings from {_library.RootDirectory}.";
-            LibraryMinutesBox.Text = "No meeting selected.";
-            LibraryTranscriptBox.Text = "No meeting selected.";
-            LibraryTranscriptVersionCombo.ItemsSource = null;
-            SetLibraryButtons(false, false, false, false, false, false);
-            UpdateLibrarySelectionState(null);
-            return;
-        }
-
-        LibraryTitleText.Text = item.Topic;
-        LibraryMinutesBox.Text = ReadTextPreview(item.MinutesPath, "No meeting minutes saved for this meeting.");
-        LibraryTranscriptVersionCombo.ItemsSource = item.TranscriptVersions;
-        LibraryTranscriptVersionCombo.SelectedItem = item.TranscriptVersions.FirstOrDefault();
-        RenderSelectedLibraryTranscript();
-        UpdateLibrarySelectionState(item);
-        }
-        finally
-        {
-            _renderingLibrarySelection = false;
-        }
-    }
-
-    private void UpdateLibrarySelectionState(MeetingLibraryItem? item)
-    {
-        var blockedReason = DeletionBlockedReason(item);
-        LibraryDeleteButton.IsEnabled = blockedReason is null;
-        LibraryDeleteButton.ToolTip = blockedReason ?? "Move this recording and its saved files to the Recycle Bin";
-        LibraryContinueNotesButton.IsEnabled = _deletingMeetingDirectory is null && item is not null && !_recorder.IsRecording && !_isRecorderBusy && !IsMeetingJobActive(item.DirectoryPath);
-        if (item is null)
-        {
-            SetLibraryButtons(false, false, false, false, false, false);
-            return;
-        }
-
-        var meetingIsBusy = _deletingMeetingDirectory is not null || IsMeetingJobActive(item.DirectoryPath);
-        var selectedTranscript = SelectedLibraryTranscriptVersion();
-        RenderLibraryDetails(item);
-        SetLibraryButtons(
-            !meetingIsBusy && Directory.Exists(item.DirectoryPath),
-            !meetingIsBusy && item.RecordingPath is not null && File.Exists(item.RecordingPath),
-            !meetingIsBusy && item.RecordingPath is not null && File.Exists(item.RecordingPath),
-            !meetingIsBusy && selectedTranscript is not null && File.Exists(selectedTranscript.Path),
-            !meetingIsBusy && item.MinutesPath is not null && File.Exists(item.MinutesPath),
-            !meetingIsBusy && selectedTranscript is not null && File.Exists(selectedTranscript.Path));
-    }
-
-    private void RenderLibraryDetails(MeetingLibraryItem item)
-    {
-        var details =
-            $"{item.DateText}\n" +
-            $"{item.DurationText}\n" +
-            $"{item.FileSummary}\n" +
-            $"Compressed MP3: {(item.HasCompressedRecording ? Path.GetFileName(item.CompressedRecordingPath) : "pending")}\n" +
-            $"{item.DirectoryPath}";
-        if (TryGetMeetingJob(item.DirectoryPath, out var job))
-        {
-            details += $"\n\n{job.Operation}: {job.Status}";
-        }
-
-        LibraryDetailsText.Text = details;
-    }
-
-    private MeetingLibraryItem? SelectedLibraryMeeting() => (MeetingLibraryItem?)LibraryList.SelectedItem;
-
-    private TranscriptVersion? SelectedLibraryTranscriptVersion() =>
-        (TranscriptVersion?)LibraryTranscriptVersionCombo.SelectedItem;
-
-    private void RenderSelectedLibraryTranscript()
-    {
-        var selected = SelectedLibraryTranscriptVersion();
-        LibraryTranscriptBox.Text = ReadTextPreview(
-            selected?.Path,
-            "No transcript saved for this meeting. Choose a model and create one.");
-    }
-
-    private void SetLibraryButtons(bool folder, bool recording, bool transcribe, bool createNotes, bool minutes, bool transcript)
-    {
-        LibraryOpenFolderButton.IsEnabled = folder;
-        LibraryOpenRecordingButton.IsEnabled = recording;
-        LibraryTranscribeButton.IsEnabled = transcribe;
-        LibraryCreateNotesButton.IsEnabled = createNotes;
-        LibraryOpenMinutesButton.IsEnabled = minutes;
-        LibraryOpenTranscriptButton.IsEnabled = transcript;
-    }
-
-    private bool ReplaceLastResultIfMatching(string originalDirectory, RecordingResult result)
-    {
-        if (!IsDisplayedLastResult(originalDirectory))
-        {
-            return false;
-        }
-
-        _lastResult = result;
-        RecordCapturePanel.MoveSession(originalDirectory, result.SessionDirectory);
-        LibraryCapturePanel.MoveSession(originalDirectory, result.SessionDirectory);
-        RenderResult(result);
-        return true;
-    }
-
-    private void RefreshLibraryAfterJob(string originalDirectory, string completedDirectory)
-    {
-        RecordCapturePanel.MoveSession(originalDirectory, completedDirectory);
-        LibraryCapturePanel.MoveSession(originalDirectory, completedDirectory);
-        var selectedDirectory = SelectedLibraryMeeting()?.DirectoryPath;
-        var preferredDirectory = string.IsNullOrWhiteSpace(selectedDirectory) || SamePath(selectedDirectory, originalDirectory)
-            ? completedDirectory
-            : selectedDirectory;
-        RefreshLibrary(preferredDirectory);
-    }
-
-    private bool IsDisplayedLastResult(string directory) =>
-        _lastResult is not null && SamePath(_lastResult.SessionDirectory, directory);
-
-    private bool IsSelectedLibraryMeeting(string directory) =>
-        SamePath(SelectedLibraryMeeting()?.DirectoryPath, directory);
-
-    private bool IsMeetingJobActive(string directory) =>
-        _meetingJobs.ContainsKey(NormalizedPath(directory));
-
-    private bool TryGetMeetingJob(string directory, out MeetingJob job) =>
-        _meetingJobs.TryGetValue(NormalizedPath(directory), out job!);
-
-    private static string NormalizedPath(string path) =>
-        Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-    private static string ReadTextPreview(string? path, string missingText)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-        {
-            return missingText;
-        }
-
-        try
-        {
-            return File.ReadAllText(path);
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
         }
         catch (Exception ex)
         {
-            return $"Unable to read file: {ex.Message}";
+            ShowError(ex.Message, "Unable to open file");
         }
     }
 
-    private static RecordingResult RecordingResultFromLibraryItem(
-        MeetingLibraryItem item,
-        bool requireRecording = true,
-        string? transcriptPath = null)
+    private void ShowError(string message, string title)
     {
-        TrackMetrics mixedMetrics;
-        string? mixedPath;
-        if (item.RecordingPath is not null && File.Exists(item.RecordingPath))
+        if (!_closed)
         {
-            mixedPath = item.RecordingPath;
-            mixedMetrics = MeetingRecorder.MeasureWaveFile(item.RecordingPath);
+            MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-        else if (requireRecording)
-        {
-            throw new FileNotFoundException("Saved recording was not found.", item.RecordingPath);
-        }
-        else
-        {
-            mixedPath = null;
-            mixedMetrics = new TrackMetrics(null, TimeSpan.Zero, 0, 0);
-        }
-
-        return new RecordingResult(
-            item.Topic,
-            item.DirectoryPath,
-            item.StartedAt ?? item.LastWriteTime,
-            mixedMetrics.Duration,
-            null,
-            null,
-            mixedPath,
-            transcriptPath ?? item.TranscriptPath,
-            item.MinutesPath,
-            new TrackMetrics(null, TimeSpan.Zero, 0, 0),
-            new TrackMetrics(null, TimeSpan.Zero, 0, 0),
-            mixedMetrics);
     }
 
-    private static bool SamePath(string? first, string? second)
+    protected override void OnClosing(CancelEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(first) || string.IsNullOrWhiteSpace(second))
+        base.OnClosing(e);
+        if (e.Cancel) return;
+        if (_deleting is not null || IsEditingBusy || !FlushDraft())
         {
-            return false;
+            e.Cancel = true;
+            _closeAfterSave = false;
+            UpdateUiState();
+            return;
         }
-
-        return string.Equals(
-            Path.GetFullPath(first).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            Path.GetFullPath(second).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void OpenPath(string path)
-    {
-        Process.Start(new ProcessStartInfo
+        if (_phase == RecorderPhase.Recording)
         {
-            FileName = path,
-            UseShellExecute = true
-        });
+            e.Cancel = true;
+            if (MessageBox.Show(this, "Stop recording, save this meeting and close ADsum?", "Recording in progress",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+            {
+                _closeAfterSave = true;
+                _ = StopRecordingAsync();
+            }
+        }
+        else if (_phase != RecorderPhase.Idle)
+        {
+            e.Cancel = true;
+        }
+        else if (_meetingJobs.Values.Any(job => !job.UserRequested))
+        {
+            // StopRecordingAsync will retry Close once its MP3 is complete.
+            // Do not terminate an encoder when the user closes after Stop.
+            e.Cancel = true;
+            _closeAfterSave = true;
+            UpdateUiState();
+        }
+        else if ((_compressionMigrationActive || _meetingJobs.Values.Any(job => job.UserRequested)) &&
+            MessageBox.Show(this, "A background task is still running. Closing now interrupts it. Close anyway?",
+                "Work in progress", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            e.Cancel = true;
+            _closeAfterSave = false;
+            UpdateUiState();
+        }
     }
 
     protected override void OnClosed(EventArgs e)
     {
+        _closed = true;
+        StopPlayback();
+        _timer.Stop();
+        _libraryScan?.Cancel();
+        _previewRead?.Cancel();
+        _captions?.Close();
+        _live?.Dispose();
         _transcription.Dispose();
         try
         {
             _recorder.Dispose();
-        }
-        catch
-        {
-            // Closing the app should still terminate its local inference worker.
         }
         finally
         {
             _recordingResources.EndRecording();
             base.OnClosed(e);
         }
-    }
-
-    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
-    {
-        if (_deletingMeetingDirectory is not null || ScreenCaptureService.IsSelecting || !FlushCaptureDraft()) e.Cancel = true;
-        base.OnClosing(e);
-    }
-
-    private bool FlushCaptureDraft()
-    {
-        try { RecordCapturePanel.Flush(); return true; }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, $"Your note could not be saved. Your text is still in the notes box.\n\n{ex.Message}",
-                "Note not saved", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
-        }
-    }
-
-    private void LibraryContinueNotesButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (SelectedLibraryMeeting() is not { } item || _recorder.IsRecording || !FlushCaptureDraft()) return;
-        try
-        {
-            _lastResult = RecordingResultFromLibraryItem(item, requireRecording: false);
-            RenderResult(_lastResult);
-            MinutesBox.Text = ReadTextPreview(item.MinutesPath, "No minutes saved.");
-            TranscriptBox.Text = ReadTextPreview(item.TranscriptPath, "Create a transcript to find notes in it.");
-            MainTabs.SelectedIndex = 0;
-            RecordReviewTabs.SelectedIndex = 0;
-            UpdateUiState();
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Unable to open meeting notes"); }
-    }
-
-    private void FindCaptureInTranscript(TextBox box, TabControl tabs, double seconds)
-    {
-        var position = SessionCaptureStore.FindTranscriptPosition(box.Text, seconds);
-        if (position < 0)
-        {
-            MessageBox.Show(this, "Create or select a timestamped transcript for this meeting first.",
-                "Transcript not available", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-        tabs.SelectedIndex = 2;
-        box.Focus();
-        var end = box.Text.IndexOf('\n', position);
-        box.Select(position, (end < 0 ? box.Text.Length : end) - position);
-        box.ScrollToLine(box.GetLineIndexFromCharacterIndex(position));
-    }
-
-    private sealed class MeetingJob(string operation, string status)
-    {
-        public string Operation { get; } = operation;
-
-        public string Status { get; set; } = status;
     }
 }

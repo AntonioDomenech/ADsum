@@ -13,6 +13,22 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Check before the single-instance handler, which can also write a
+        // result file. The previous installation's data is never an output.
+        if (ArgValue(e.Args, "--result") is { } output && !CanWriteResult(e.Args, output))
+        {
+            Console.Error.WriteLine("Choose a separate --result file outside earlier ADsum profiles and recording folders.");
+            Shutdown(1);
+            return;
+        }
+
+        if (ArgValue(e.Args, "--minutes-file") is { } input && IsInPreviousProfile(input))
+        {
+            Console.Error.WriteLine("Choose an independent copy of the transcript outside previous profiles.");
+            Shutdown(1);
+            return;
+        }
+
         if (RequiresExclusiveInstance(e.Args))
         {
             _instanceMarker = SingleInstanceMarker.TryCreate();
@@ -85,7 +101,7 @@ public partial class App : Application
     private static async Task ReportExclusiveInstanceConflictAsync(string[] args)
     {
         const string error =
-            "Another ADsum process is already using recording or transcription. " +
+            "Another ADsum 5 process is already using recording or transcription. " +
             "Use that window, or wait for its offline transcription to finish.";
 
         if (HasArgument(args, "--transcribe-meeting") ||
@@ -94,12 +110,12 @@ public partial class App : Application
             HasArgument(args, "--smoke-test"))
         {
             var defaultName = HasArgument(args, "--transcribe-meeting")
-                ? "adsum-meeting-transcription-result.json"
+                ? "adsum5-meeting-transcription-result.json"
                 : HasArgument(args, "--transcribe-file")
-                    ? "adsum-transcription-result.json"
+                    ? "adsum5-transcription-result.json"
                     : HasArgument(args, "--compress-recordings")
-                        ? "adsum-compression-result.json"
-                        : "adsum-smoke-result.json";
+                        ? "adsum5-compression-result.json"
+                        : "adsum5-smoke-result.json";
             var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), defaultName);
             var meetingDirectory = ArgValue(args, "--transcribe-meeting");
             if (!string.IsNullOrWhiteSpace(meetingDirectory) &&
@@ -126,7 +142,7 @@ public partial class App : Application
 
         MessageBox.Show(
             error,
-            "ADsum is already running",
+            "ADsum 5 is already running",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
         Current.Shutdown(2);
@@ -134,7 +150,7 @@ public partial class App : Application
 
     private static async Task CompressRecordingsAsync(string[] args)
     {
-        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum-compression-result.json");
+        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum5-compression-result.json");
         try
         {
             var library = new MeetingLibraryService();
@@ -168,7 +184,7 @@ public partial class App : Application
 
     private static async Task TranscribeMeetingAsync(string[] args)
     {
-        var defaultResultPath = Path.Combine(Path.GetTempPath(), "adsum-meeting-transcription-result.json");
+        var defaultResultPath = Path.Combine(Path.GetTempPath(), "adsum5-meeting-transcription-result.json");
         var resultPath = ArgValue(args, "--result") ?? defaultResultPath;
         try
         {
@@ -190,6 +206,10 @@ public partial class App : Application
             if (!string.IsNullOrWhiteSpace(diagnosticsPath))
             {
                 diagnosticsPath = Path.GetFullPath(diagnosticsPath);
+                if (IsInPreviousProfile(diagnosticsPath))
+                {
+                    throw new InvalidOperationException("Choose a --diagnostics path outside the previous ADsum profile.");
+                }
                 EnsureOutputOutsideMeeting(diagnosticsPath, meetingDirectory, "--diagnostics");
                 if (SamePath(resultPath, diagnosticsPath))
                 {
@@ -257,7 +277,7 @@ public partial class App : Application
             var namedLocally = false;
             if (MeetingArtifactStore.NeedsGeneratedTopic(source.Name))
             {
-                if (settings.UseLocalTopicNaming)
+                if (!model.RequiresOpenAiKey || settings.UseLocalTopicNaming)
                 {
                     generatedTopic = MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
                     namedLocally = true;
@@ -319,7 +339,7 @@ public partial class App : Application
 
     private static async Task CreateMinutesFileAsync(string[] args)
     {
-        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum-minutes-result.json");
+        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum5-minutes-result.json");
         try
         {
             var transcriptPath = ArgValue(args, "--minutes-file")
@@ -343,11 +363,16 @@ public partial class App : Application
 
     private static async Task TranscribeFileAsync(string[] args)
     {
-        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum-transcription-result.json");
+        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum5-transcription-result.json");
         try
         {
             var audioPath = ArgValue(args, "--transcribe-file")
                 ?? throw new InvalidOperationException("Pass an audio path after --transcribe-file.");
+            if (IsInPreviousProfile(audioPath))
+            {
+                throw new InvalidOperationException(
+                    "ADsum 5 creates an MP3 beside the source. Choose a copy outside the previous ADsum profile.");
+            }
             var settings = new SettingsStore();
             var model = TranscriptionModelCatalog.Resolve(ArgValue(args, "--model") ?? settings.SelectedTranscriptionModel.Id);
             using var service = new TranscriptionRouter(
@@ -356,7 +381,8 @@ public partial class App : Application
                 audioPath,
                 model,
                 settings.GeneralTerms,
-                settings.OpenAiKey);
+                model.RequiresOpenAiKey ? settings.OpenAiKey : null,
+                standaloneFile: true);
             var payload = new
             {
                 ok = true,
@@ -379,7 +405,7 @@ public partial class App : Application
 
     private static async Task RunSmokeTestAsync(string[] args)
     {
-        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum-smoke-result.json");
+        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum5-smoke-result.json");
         try
         {
             var duration = double.TryParse(ArgValue(args, "--duration"), out var value) ? value : 4.0;
@@ -420,7 +446,7 @@ public partial class App : Application
 
     private static async Task WriteDeviceListAsync(string[] args)
     {
-        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum-devices.json");
+        var resultPath = ArgValue(args, "--result") ?? Path.Combine(Path.GetTempPath(), "adsum5-devices.json");
         try
         {
             var devices = new AudioDeviceService();
@@ -476,10 +502,29 @@ public partial class App : Application
 
     private static void EnsureParentDirectory(string path)
     {
+        AppPaths.RequireWritable(path);
         var directory = Path.GetDirectoryName(Path.GetFullPath(path));
         if (!string.IsNullOrWhiteSpace(directory))
         {
             Directory.CreateDirectory(directory);
+        }
+    }
+
+    internal static bool CanWriteResult(string[] args, string path)
+    {
+        try
+        {
+            if (IsInPreviousProfile(path) || IsWithinDirectory(path, AppPaths.Recordings) ||
+                SamePath(path, Path.Combine(AppPaths.Profile, "settings.json"))) return false;
+            foreach (var flag in new[] { "--minutes-file", "--transcribe-file", "--diagnostics" })
+            {
+                if (ArgValue(args, flag) is { } source && SamePath(path, source)) return false;
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -491,6 +536,8 @@ public partial class App : Application
                 $"{argumentName} must be outside the meeting folder because ADsum may rename that folder after transcription.");
         }
     }
+
+    private static bool IsInPreviousProfile(string path) => AppPaths.IsPrevious(path) || AppPaths.HasLink(path);
 
     private static bool IsWithinDirectory(string path, string directory)
     {

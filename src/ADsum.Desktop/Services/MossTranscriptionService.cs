@@ -46,7 +46,13 @@ public sealed class MossTranscriptionService : IDisposable
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default,
         string? diagnosticsPath = null,
-        IReadOnlyList<string>? generalTerms = null)
+        IReadOnlyList<string>? generalTerms = null) =>
+        FormatDiarizedTranscript(await TranscribeTurnsAsync(audioPath, progress, cancellationToken, diagnosticsPath, generalTerms)
+            .ConfigureAwait(false));
+
+    internal async Task<IReadOnlyList<DiarizedTextSegment>> TranscribeTurnsAsync(
+        string audioPath, IProgress<string>? progress, CancellationToken cancellationToken,
+        string? diagnosticsPath, IReadOnlyList<string>? generalTerms)
     {
         ThrowIfDisposed();
         if (!File.Exists(audioPath))
@@ -56,7 +62,7 @@ public sealed class MossTranscriptionService : IDisposable
 
         var fullAudioPath = Path.GetFullPath(audioPath);
         var requestId = Guid.NewGuid().ToString("N");
-        var jobDirectory = Path.Combine(Path.GetTempPath(), "ADsum", "LocalSpeech", requestId);
+        var jobDirectory = Path.Combine(AppPaths.Temporary, "LocalSpeech", requestId);
         var outputPath = Path.Combine(jobDirectory, "result.json");
         var checkpointDirectory = CheckpointDirectoryFor(fullAudioPath);
         Directory.CreateDirectory(jobDirectory);
@@ -127,7 +133,9 @@ public sealed class MossTranscriptionService : IDisposable
                 }
                 completed = true;
                 progress?.Report("Formatting transcript");
-                return FormatDiarizedTranscript(result.Segments);
+                return result.Segments.Select(segment => new DiarizedTextSegment(
+                    TimeSpan.FromSeconds(segment.Start), TimeSpan.FromSeconds(segment.End),
+                    segment.Speaker, segment.Text.Trim())).ToList();
             }
         }
         finally
@@ -234,6 +242,12 @@ public sealed class MossTranscriptionService : IDisposable
                 }
             }
         }
+        // Even when reusing installed model files, never write inside the old environment.
+        startInfo.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
+        startInfo.Environment["HF_HUB_OFFLINE"] = "1";
+        startInfo.Environment["HF_HOME"] = Path.Combine(AppPaths.SpeechRuntime, "Cache", "HuggingFace");
+        startInfo.Environment["TORCH_HOME"] = Path.Combine(AppPaths.SpeechRuntime, "Cache", "Torch");
+        startInfo.Environment["PYANNOTE_METRICS_ENABLED"] = "0";
         startInfo.Environment["PYTHONUTF8"] = "1";
         startInfo.Environment["PYTHONUNBUFFERED"] = "1";
 
@@ -680,9 +694,7 @@ public sealed class MossTranscriptionService : IDisposable
     {
         var configured = Setting("ADSUM_LOCAL_SPEECH_PYTHON", "ADSUM_MOSS_PYTHON");
         var path = configured ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ADsum",
-            "MossRuntime",
+            AppPaths.SpeechAssets,
             ".venv",
             "Scripts",
             "python.exe");
@@ -715,7 +727,7 @@ public sealed class MossTranscriptionService : IDisposable
         if (path is null)
         {
             throw new FileNotFoundException(
-                "The local speech worker was not found. Expected Moss\\local_speech_worker.py beside ADsum.exe, " +
+                "The local speech worker was not found. Expected Moss\\local_speech_worker.py beside ADsum5.exe, " +
                 "or set ADSUM_LOCAL_SPEECH_WORKER to its location.");
         }
         return path;
@@ -736,9 +748,7 @@ public sealed class MossTranscriptionService : IDisposable
         }
 
         var localSnapshot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ADsum",
-            "MossRuntime",
+            AppPaths.SpeechAssets,
             relativeDefaultPath);
         return Directory.Exists(localSnapshot) ? localSnapshot : null;
     }
@@ -808,15 +818,13 @@ public sealed class MossTranscriptionService : IDisposable
         var normalizedPath = Path.GetFullPath(audioPath).ToUpperInvariant();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedPath)))[..24];
         return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ADsum",
-            "MossRuntime",
+            AppPaths.SpeechRuntime,
             "Checkpoints",
             "LocalSpeech",
             hash);
     }
 
-    private static string FormatDiarizedTranscript(IReadOnlyList<LocalSpeechSegment> segments)
+    private static string FormatDiarizedTranscript(IReadOnlyList<DiarizedTextSegment> segments)
     {
         if (segments.Count == 0)
         {
@@ -828,9 +836,9 @@ public sealed class MossTranscriptionService : IDisposable
         foreach (var segment in segments.OrderBy(segment => segment.Start))
         {
             output
-                .Append(FormatTimestamp(TimeSpan.FromSeconds(segment.Start)))
+                .Append(FormatTimestamp(segment.Start))
                 .Append(" - ")
-                .Append(FormatTimestamp(TimeSpan.FromSeconds(segment.End)))
+                .Append(FormatTimestamp(segment.End))
                 .Append("  ")
                 .Append(labels.DisplayName(segment.Speaker))
                 .Append(": ")
@@ -1206,7 +1214,8 @@ public sealed class MossTranscriptionService : IDisposable
 
         public string DisplayName(string rawSpeaker)
         {
-            var key = string.IsNullOrWhiteSpace(rawSpeaker) ? "unknown" : rawSpeaker.Trim();
+            if (string.IsNullOrWhiteSpace(rawSpeaker)) return "Unassigned";
+            var key = rawSpeaker.Trim();
             if (!_labels.TryGetValue(key, out var label))
             {
                 label = $"Speaker {NextLabel()}";

@@ -1,0 +1,80 @@
+<UserControl x:Class="ADsum.Desktop.PlaybackBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource BrandFont}" Foreground="{StaticResource TextBrush}">
+    <UserControl.Resources>
+        <Style x:Key="Rail" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="2" Height="4"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource SubtleButton}">
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="Padding" Value="7,5"/>
+        </Style>
+    </UserControl.Resources>
+    <Border Background="{StaticResource SoftBrush}" Padding="7,5" CornerRadius="10" Margin="0,9,0,1">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="Toggle" Click="Toggle_Click" Style="{StaticResource Action}" AutomationProperties.Name="Play or pause">
+                <Path x:Name="TransportIcon" Style="{StaticResource Icon}" Data="{StaticResource PlayIcon}" Stroke="{StaticResource AccentBrush}" Width="15" Height="15"/>
+            </Button>
+            <TextBlock Grid.Column="1" x:Name="CurrentTime" Text="0:00" VerticalAlignment="Center" FontSize="13"
+                       FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="6,0,0,0"/>
+            <Slider Grid.Column="2" x:Name="Position" IsMoveToPointEnabled="True" SmallChange="5" LargeChange="15"
+                    ValueChanged="Position_Changed" Margin="12,0" MinWidth="54" Height="28" VerticalAlignment="Center"
+                    AutomationProperties.Name="Recording position in seconds" ToolTip="Seek in the recording. Arrow keys move five seconds.">
+                <Slider.Template>
+                    <ControlTemplate TargetType="Slider">
+                        <Border x:Name="FocusRing" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="5">
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource Rail}" Background="{StaticResource AccentBrush}"/>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Width="14" Height="14">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse Fill="{StaticResource AccentBrush}" Stroke="White" StrokeThickness="1"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Style="{StaticResource Rail}" Background="{StaticResource FieldLineBrush}"/>
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="FocusRing" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Slider.Template>
+            </Slider>
+            <TextBlock Grid.Column="3" x:Name="EndTime" Text="0:00" VerticalAlignment="Center" FontSize="13"
+                       Foreground="{StaticResource MutedBrush}" Margin="0,0,7,0"/>
+            <Button Grid.Column="4" Style="{StaticResource Action}" Click="OpenExternal_Click" ToolTip="Open audio in your default player"
+                    AutomationProperties.Name="Open externally">
+                <Path Style="{StaticResource Icon}" Data="{StaticResource OpenIcon}" Width="14" Height="14"/>
+            </Button>
+            <Button Grid.Column="5" Style="{StaticResource Action}" Click="Close_Click" ToolTip="Stop and close player"
+                    AutomationProperties.Name="Close player">
+                <Path Style="{StaticResource Icon}" Data="{StaticResource CloseIcon}" Width="13" Height="13"/>
+            </Button>
+        </Grid>
+    </Border>
+</UserControl>

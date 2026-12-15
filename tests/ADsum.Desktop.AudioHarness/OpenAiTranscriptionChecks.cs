@@ -14,6 +14,54 @@ internal static class OpenAiTranscriptionChecks
         WriteSilentWave(shortAudio, TimeSpan.FromSeconds(4));
         WriteSilentWave(longAudio, TimeSpan.FromMinutes(40) + TimeSpan.FromSeconds(4));
 
+        DiarizedTextSegment[] turns =
+        [
+            new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), "local-1", "First test phrase."),
+            new(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3), "local-2", "Second test phrase.")
+        ];
+        using (var handler = new ResponseHandler((model, file) =>
+        {
+            Check(model == TranscriptionModelCatalog.GptTranscribeId, "hybrid requested cloud speaker identification");
+            if (file.Contains("part-0001")) return """{"text":"First test phrase."}""";
+            if (file.Contains("part-0002")) return Empty(model);
+            if (file.Contains("part-0003")) return """{"text":"Second test phrase."}""";
+            return """{"text":"First test phrase. Second test phrase."}""";
+        }))
+        using (var client = new HttpClient(handler))
+        {
+            var service = new OpenAiTranscriptionService(client);
+            await ExpectFailure(() => service.TranscribeWithLocalSpeakersAsync(shortAudio, "test", [], [], null, default),
+                "No audio was uploaded");
+            Check(handler.Calls == 0, "missing local speakers still triggered an upload");
+            var result = await service.TranscribeWithLocalSpeakersAsync(shortAudio, "test", turns, [], null, default);
+            Check(handler.Calls == 1 && result.Contains("0:01 - 0:02  Speaker A: First test phrase.") &&
+                result.Contains("0:02 - 0:03  Speaker B: Second test phrase."), "hybrid changed speaker evidence");
+            var repeated = turns[1] with { Start = TimeSpan.FromMinutes(40), End = TimeSpan.FromMinutes(40.05), Speaker = turns[0].Speaker };
+            var longResult = await service.TranscribeWithLocalSpeakersAsync(longAudio, "test", [turns[0], repeated], [], null, default);
+            Check(handler.Calls == 4 && longResult.Contains("40:00 - 40:03  Speaker A: Second test phrase.") &&
+                !longResult.Contains("reset"), "hybrid changed the speaker across files");
+            Console.WriteLine("PASS hybrid local speakers, one GPT pass, no upload without labels, continuous long-file speaker IDs");
+        }
+
+        using (var handler = new ResponseHandler((_, _) => """{"text":"Completely different and unrelated words."}"""))
+        using (var client = new HttpClient(handler))
+        {
+            var service = new OpenAiTranscriptionService(client);
+            var result = await service.TranscribeWithLocalSpeakersAsync(shortAudio, "test", turns, [], null, default);
+            Check(result.Contains("without speaker labels") && result.Contains("Completely different") &&
+                result.Contains("Speaker A: First test phrase.") && !result.Contains("Speaker A: Completely"),
+                "unrelated words were attributed to a speaker");
+            Console.WriteLine("PASS disagreeing transcripts are preserved separately without guessed words");
+        }
+
+        using (var handler = new ResponseHandler((_, _) =>
+            """{"text":"Missing label.","segments":[{"start":0,"end":2,"text":"Missing label."}]}"""))
+        using (var client = new HttpClient(handler))
+        {
+            await ExpectFailure(() => Transcribe(client, shortAudio, TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId), "valid speaker");
+            Console.WriteLine("PASS a missing provider label cannot be turned into Speaker A");
+        }
+
         // The middle of this three-part meeting contains speech. Both the
         // leading and trailing parts return the API's valid no-speech response.
         using (var handler = new ResponseHandler((model, file) =>

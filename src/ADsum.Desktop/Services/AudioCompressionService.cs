@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Security.Cryptography;
 using NAudio.MediaFoundation;
 using NAudio.Wave;
 
@@ -19,10 +20,35 @@ public sealed class AudioCompressionService
         return Path.Combine(directory, CompressedFileName);
     }
 
-    public async Task<string> EnsureCompressedAsync(
+    public Task<string> EnsureCompressedAsync(
         string sourceAudioPath,
         IProgress<string>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CompressAsync(sourceAudioPath, CompressedPathFor(sourceAudioPath), progress, cancellationToken);
+
+    // A standalone folder can contain unrelated recordings of the same length.
+    // Never use a meeting's generic cache for an arbitrary --transcribe-file.
+    internal async Task<string> PrepareFileAsync(string sourceAudioPath,
+        IProgress<string>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var source = Path.GetFullPath(sourceAudioPath);
+        AppPaths.RequireWritable(source);
+        if (Path.GetExtension(source).Equals(".mp3", StringComparison.OrdinalIgnoreCase))
+        {
+            ValidateMp3(source, TimeSpan.Zero);
+            return source;
+        }
+
+        await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+            128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var digest = await SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false);
+        var target = Path.Combine(Path.GetDirectoryName(source)!,
+            $"adsum5-{Convert.ToHexStringLower(digest.AsSpan(0, 16))}.mp3");
+        return await CompressAsync(source, target, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<string> CompressAsync(string sourceAudioPath, string targetPath,
+        IProgress<string>? progress, CancellationToken cancellationToken)
     {
         if (!File.Exists(sourceAudioPath))
         {
@@ -30,7 +56,13 @@ public sealed class AudioCompressionService
         }
 
         var fullSourcePath = Path.GetFullPath(sourceAudioPath);
-        var targetPath = CompressedPathFor(fullSourcePath);
+        AppPaths.RequireWritable(fullSourcePath);
+        AppPaths.RequireWritable(targetPath);
+        if (fullSourcePath.Equals(targetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ValidateMp3(fullSourcePath, TimeSpan.Zero);
+            return fullSourcePath;
+        }
         var gate = FileLocks.GetOrAdd(targetPath, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -72,14 +104,16 @@ public sealed class AudioCompressionService
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        AppPaths.RequireWritable(recordingsRoot);
         if (!Directory.Exists(recordingsRoot))
         {
             return new AudioCompressionBatchResult(0, 0, 0, []);
         }
 
-        var sources = Directory
-            .EnumerateDirectories(recordingsRoot)
-            .Select(FindOriginalRecording)
+        var sources = new DirectoryInfo(recordingsRoot)
+            .EnumerateDirectories()
+            .Where(directory => (directory.Attributes & FileAttributes.ReparsePoint) == 0)
+            .Select(directory => FindOriginalRecording(directory.FullName))
             .Where(path => path is not null)
             .Cast<string>()
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
@@ -97,13 +131,13 @@ public sealed class AudioCompressionService
             progress?.Report($"Compressing recording {index + 1} of {sources.Count}: {Path.GetFileName(Path.GetDirectoryName(source))}");
             try
             {
-                await EnsureCompressedAsync(source, cancellationToken: cancellationToken).ConfigureAwait(false);
                 if (alreadyReady)
                 {
                     reused++;
                 }
                 else
                 {
+                    await EnsureCompressedAsync(source, cancellationToken: cancellationToken).ConfigureAwait(false);
                     converted++;
                 }
             }
@@ -164,8 +198,17 @@ public sealed class AudioCompressionService
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var reader = new AudioFileReader(sourcePath);
-        MediaFoundationApi.Startup();
-        MediaFoundationEncoder.EncodeToMp3(reader, outputPath, SpeechBitRate);
+        try
+        {
+            MediaFoundationApi.Startup();
+            MediaFoundationEncoder.EncodeToMp3(reader, outputPath, SpeechBitRate);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or
+            PlatformNotSupportedException or System.Runtime.InteropServices.ExternalException)
+        {
+            throw new InvalidOperationException(
+                "Check the Windows media encoder and free disk space. Windows N requires the Media Feature Pack.", ex);
+        }
         cancellationToken.ThrowIfCancellationRequested();
     }
 

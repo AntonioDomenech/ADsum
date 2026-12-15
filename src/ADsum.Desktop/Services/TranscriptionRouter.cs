@@ -23,11 +23,12 @@ public sealed class TranscriptionRouter : IDisposable
         string? apiKey,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default,
-        string? diagnosticsPath = null)
+        string? diagnosticsPath = null,
+        bool standaloneFile = false)
     {
-        var compressedPath = await _compression
-            .EnsureCompressedAsync(originalAudioPath, progress, cancellationToken)
-            .ConfigureAwait(false);
+        var compressedPath = await (standaloneFile
+            ? _compression.PrepareFileAsync(originalAudioPath, progress, cancellationToken)
+            : _compression.EnsureCompressedAsync(originalAudioPath, progress, cancellationToken)).ConfigureAwait(false);
 
         string text;
         switch (model.Id)
@@ -40,6 +41,16 @@ public sealed class TranscriptionRouter : IDisposable
                         diagnosticsPath,
                         generalTerms)
                     .ConfigureAwait(false);
+                break;
+            case TranscriptionModelCatalog.HybridId:
+                if (string.IsNullOrWhiteSpace(apiKey))
+                    throw new InvalidOperationException("OpenAI key is not configured.");
+                // Complete local processing first. A missing runtime or cancelled
+                // local job must not upload the meeting or incur API charges.
+                var turns = await _local.TranscribeTurnsAsync(compressedPath, progress,
+                    cancellationToken, diagnosticsPath, generalTerms).ConfigureAwait(false);
+                text = await _openAi.TranscribeWithLocalSpeakersAsync(compressedPath, apiKey, turns,
+                    generalTerms, progress, cancellationToken).ConfigureAwait(false);
                 break;
             case TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId:
             case TranscriptionModelCatalog.GptTranscribeId:

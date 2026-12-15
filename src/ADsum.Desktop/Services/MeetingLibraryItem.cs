@@ -12,6 +12,11 @@ public sealed record MeetingLibraryItem(
     string? MinutesPath,
     IReadOnlyList<TranscriptVersion> TranscriptVersions)
 {
+    public bool HasUnmixedAudio { get; init; }
+    public bool IsEmpty { get; init; }
+
+    public bool IsReadOnly { get; init; }
+
     public bool HasRecording => !string.IsNullOrWhiteSpace(RecordingPath);
 
     public bool HasTranscript => !string.IsNullOrWhiteSpace(TranscriptPath);
@@ -27,6 +32,10 @@ public sealed record MeetingLibraryItem(
     public string DisplayName => $"{DateText}  {Topic}";
 
     public string DateText => StartedAt?.ToString("yyyy-MM-dd HH:mm") ?? LastWriteTime.ToString("yyyy-MM-dd HH:mm");
+
+    public string WhenLabel => (StartedAt ?? LastWriteTime).ToString("MMM d, yyyy   ·   HH:mm");
+
+    public string LengthLabel => RecordingDuration is { } time ? FormatDuration(time) : HasUnmixedAudio ? "Tracks" : IsEmpty ? "Empty" : "—";
 
     public string DurationText => RecordingDuration is { } duration
         ? $"Duration: {FormatDuration(duration)}"

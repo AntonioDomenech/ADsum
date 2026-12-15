@@ -1,0 +1,64 @@
+<Window x:Class="ADsum.Desktop.CaptionsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ADsum 5 live captions" Width="560" Height="268" MinWidth="380" MinHeight="180"
+        ShowInTaskbar="False" Topmost="True" WindowStyle="None" ResizeMode="CanResize"
+        Background="#181933" Foreground="White" FontFamily="{StaticResource BrandFont}"
+        TextOptions.TextRenderingMode="Grayscale" UseLayoutRounding="True" KeyDown="Window_KeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="46" ResizeBorderThickness="6" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <Style x:Key="CaptionAction" TargetType="Button" BasedOn="{StaticResource SubtleButton}">
+            <Setter Property="Foreground" Value="#DFDEFF" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinWidth" Value="36" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#42426B" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Border BorderBrush="#47466A" BorderThickness="1" Background="{StaticResource ConsoleGradient}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <DockPanel Margin="18,9,10,8">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Style="{StaticResource CaptionAction}" Content="A−" Click="Smaller_Click" x:Name="Smaller"
+                            ToolTip="Smaller captions" AutomationProperties.Name="Smaller captions" />
+                    <Button Style="{StaticResource CaptionAction}" Content="A+" Click="Larger_Click" x:Name="Larger"
+                            ToolTip="Larger captions" AutomationProperties.Name="Larger captions" />
+                    <Button Style="{StaticResource CaptionAction}" Click="Close_Click" Margin="4,0,0,0"
+                            ToolTip="Close captions (Esc). Recording continues." AutomationProperties.Name="Close captions">
+                        <Path Style="{StaticResource Icon}" Data="{StaticResource CloseIcon}" Width="14" Height="14" />
+                    </Button>
+                </StackPanel>
+                <Path Style="{StaticResource LeadIcon}" Data="{StaticResource AudioIcon}" Stroke="#B8AAFF" Width="19" Height="19" />
+                <TextBlock Text="Live captions" FontSize="15" VerticalAlignment="Center" FontWeight="SemiBold" />
+            </DockPanel>
+            <ScrollViewer Grid.Row="1" x:Name="Words" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+                          Margin="20,2,20,6" Focusable="False" ScrollChanged="Words_ScrollChanged">
+                <StackPanel x:Name="Body" TextElement.FontSize="22" VerticalAlignment="Bottom">
+                    <TextBlock x:Name="Previous" TextWrapping="Wrap" Foreground="#C3C3DD" />
+                    <TextBlock x:Name="Current" TextWrapping="Wrap" Foreground="White" Margin="0,6,0,0"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </ScrollViewer>
+            <DockPanel Grid.Row="2" Margin="20,4,12,10">
+                <Button DockPanel.Dock="Right" Style="{StaticResource CaptionAction}" Click="Recorder_Click"
+                        Content="Show recorder" ToolTip="Return to the main window" />
+                <Ellipse Width="8" Height="8" Fill="#FF6079" Margin="0,0,9,0" />
+                <TextBlock x:Name="Clock" FontSize="13" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                <TextBlock x:Name="Connection" Foreground="#C3C3DD" FontSize="13" Margin="12,0,8,0"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </DockPanel>
+        </Grid>
+    </Border>
+</Window>

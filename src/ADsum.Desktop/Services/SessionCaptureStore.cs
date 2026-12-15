@@ -7,9 +7,11 @@ using System.Windows.Media.Imaging;
 
 namespace ADsum.Desktop.Services;
 
-public sealed record SessionCapture(string Id, DateTimeOffset CreatedAt, double? OffsetSeconds, string Text, string? ImageFile = null)
+public sealed record SessionCapture(string Id, DateTimeOffset CreatedAt, double? OffsetSeconds, string Text, string? ImageFile = null, string? AttachmentFile = null)
 {
     public string TimeLabel => OffsetSeconds is { } seconds ? FormatTime(TimeSpan.FromSeconds(seconds)) : "After recording";
+    public string Kind => ImageFile is not null ? "Screenshot" : AttachmentFile is not null ? "Attachment" : "Note";
+    public string Caption => ImageFile is not null ? "Screenshot" : Text?.Split('\n')[0] ?? "";
     public string Summary => $"{TimeLabel}  ·  {(ImageFile is null ? Text.Split('\n')[0] : "Screenshot")}";
     public static string FormatTime(TimeSpan time) => $"{(long)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
     public static SessionCapture Create(string text, TimeSpan? offset) =>
@@ -19,25 +21,43 @@ public sealed record SessionCapture(string Id, DateTimeOffset CreatedAt, double?
 /// <summary>Each capture is an independent, readable file. Folder renames carry all captures with them.</summary>
 public static class SessionCaptureStore
 {
+    private static readonly HashSet<string> AttachmentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".md", ".csv", ".jpg", ".jpeg", ".png", ".webp"
+    };
+    internal static bool IsAttachmentName(string name) =>
+        name.StartsWith("attachment-", StringComparison.OrdinalIgnoreCase) &&
+        AttachmentTypes.Contains(Path.GetExtension(name)) &&
+        Guid.TryParseExact(Path.GetFileNameWithoutExtension(name)["attachment-".Length..], "N", out _);
+
     public const string DraftFileName = "personal-note-draft.json";
     private const string MetadataPrefix = "<!-- ADsum capture: ";
     private static readonly UTF8Encoding Utf8 = new(false);
 
     public static IReadOnlyList<SessionCapture> Load(string directory) => Directory.Exists(directory)
-        ? Directory.EnumerateFiles(directory, "personal-note-*.md").Select(ReadCapture)
+        ? Directory.EnumerateFiles(directory, "personal-note-*.md").Where(p => !AppPaths.HasLink(p)).Select(ReadCapture)
             .OrderBy(entry => entry.CreatedAt).ThenBy(entry => entry.Id).ToList()
         : [];
 
     public static SessionCapture? LoadDraft(string directory)
     {
         var path = Path.Combine(directory, DraftFileName);
-        return File.Exists(path) ? JsonSerializer.Deserialize<SessionCapture>(File.ReadAllText(path)) : null;
+        if (!File.Exists(path) || AppPaths.HasLink(path)) return null;
+        var draft = JsonSerializer.Deserialize<SessionCapture>(File.ReadAllText(path))
+            ?? throw new InvalidDataException("This draft cannot be read. The file is unchanged.");
+        Validate(draft);
+        return draft;
     }
 
     public static void SaveDraft(string directory, SessionCapture draft) =>
         AtomicWrite(Path.Combine(directory, DraftFileName), JsonSerializer.Serialize(draft), overwrite: true);
 
-    public static void ClearDraft(string directory) => File.Delete(Path.Combine(directory, DraftFileName));
+    public static void ClearDraft(string directory)
+    {
+        var path = Path.Combine(directory, DraftFileName);
+        AppPaths.RequireWritable(path);
+        File.Delete(path);
+    }
 
     public static string SaveNote(string directory, SessionCapture entry)
     {
@@ -49,6 +69,9 @@ public static class SessionCaptureStore
         var content = $"{MetadataPrefix}{metadata} -->\n\n# {entry.TimeLabel}\n\n{entry.Text.Trim()}\n";
         if (entry.ImageFile is { } image)
             content += $"\n![Screenshot at {entry.TimeLabel}]({image})\n";
+        if (entry.AttachmentFile is { } file)
+            content += $"\n[Open attachment]({file})\n";
+        AppPaths.RequireWritable(path);
         // Retrying a committed draft must not produce a duplicate or overwrite an edited note.
         if (File.Exists(path))
         {
@@ -60,6 +83,7 @@ public static class SessionCaptureStore
 
     public static SessionCapture SaveScreenshot(string directory, BitmapSource image, TimeSpan? offset)
     {
+        AppPaths.RequireWritable(directory);
         var entry = SessionCapture.Create("", offset);
         var stamp = offset is null ? "after-recording" : entry.TimeLabel.Replace(':', '-');
         var filename = $"screenshot-{stamp}-{entry.Id}.png";
@@ -88,6 +112,30 @@ public static class SessionCaptureStore
         finally { File.Delete(temporary); }
     }
 
+    public static async Task<SessionCapture> SaveAttachmentAsync(string directory, string source, TimeSpan? offset)
+    {
+        AppPaths.RequireWritable(directory);
+        var extension = Path.GetExtension(source).ToLowerInvariant();
+        if (!AttachmentTypes.Contains(extension) || AppPaths.HasLink(source))
+            throw new InvalidDataException("Select a local document, spreadsheet, presentation, image or text file.");
+        var entry = SessionCapture.Create(Path.GetFileName(source), offset);
+        var filename = $"attachment-{entry.Id}{extension}";
+        entry = entry with { AttachmentFile = filename };
+        var target = Path.Combine(directory, filename);
+        var temporary = target + ".tmp";
+        try
+        {
+            await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true))
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                await input.CopyToAsync(output).ConfigureAwait(false);
+            File.Move(temporary, target);
+            try { SaveNote(directory, entry); }
+            catch { File.Delete(target); throw; }
+            return entry;
+        }
+        finally { File.Delete(temporary); }
+    }
+
     public static string BuildNotebook(string directory)
     {
         var builder = new StringBuilder("# Personal notes & screenshots\n\nTimes refer to the recording timeline.\n\n");
@@ -95,9 +143,10 @@ public static class SessionCaptureStore
             builder.AppendLine($"[Open {Path.GetFileNameWithoutExtension(transcript)}]({Uri.EscapeDataString(Path.GetFileName(transcript))})\n");
         foreach (var entry in Load(directory))
         {
-            builder.AppendLine($"## {entry.TimeLabel} · {(entry.ImageFile is null ? "Note" : "Screenshot")}");
+            builder.AppendLine($"## {entry.TimeLabel} · {entry.Kind}");
             builder.AppendLine($"\nCreated: {entry.CreatedAt:yyyy-MM-dd HH:mm:ss zzz}\n");
             builder.AppendLine(entry.Text);
+            if (entry.AttachmentFile is { } file) builder.AppendLine($"\n[Open attachment]({file})");
             if (entry.ImageFile is { } image) builder.AppendLine($"\n![Screenshot]({image})");
             builder.AppendLine();
         }
@@ -127,19 +176,26 @@ public static class SessionCaptureStore
         if (body.StartsWith(heading, StringComparison.Ordinal)) body = body[heading.Length..];
         if (entry.ImageFile is { } image)
             body = body.Replace($"![Screenshot at {entry.TimeLabel}]({image})", "").Trim();
+        if (entry.AttachmentFile is { } file)
+            body = body.Replace($"[Open attachment]({file})", "").Trim();
         return entry with { Text = body };
     }
 
     private static void Validate(SessionCapture entry)
     {
-        if (!Guid.TryParseExact(entry.Id, "N", out _) || entry.OffsetSeconds is { } offset && (!double.IsFinite(offset) || offset < 0))
+        if (entry.Text is null || !Guid.TryParseExact(entry.Id, "N", out _) || entry.OffsetSeconds is { } offset && (!double.IsFinite(offset) || offset < 0 || offset >= TimeSpan.MaxValue.TotalSeconds))
             throw new InvalidDataException("Invalid capture metadata. The original file has been preserved.");
         if (entry.ImageFile is { } image && (Path.GetFileName(image) != image || !image.StartsWith("screenshot-", StringComparison.Ordinal) || !image.EndsWith(".png", StringComparison.Ordinal)))
             throw new InvalidDataException("Invalid screenshot filename.");
+        if (entry.AttachmentFile is { } attachment &&
+            (!AttachmentTypes.Contains(Path.GetExtension(attachment)) ||
+             attachment != $"attachment-{entry.Id}{Path.GetExtension(attachment)}" || entry.ImageFile is not null))
+            throw new InvalidDataException("Invalid attachment filename.");
     }
 
     private static void AtomicWrite(string path, string content, bool overwrite)
     {
+        AppPaths.RequireWritable(path);
         // Never recreate an old folder after a background job has renamed it.
         if (!Directory.Exists(Path.GetDirectoryName(path))) throw new DirectoryNotFoundException("The recording folder is no longer available.");
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
