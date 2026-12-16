@@ -124,7 +124,7 @@ public partial class MainWindow : Window
         CaptionsLabel.Visibility = ActualWidth < 1020 ? Visibility.Collapsed : Visibility.Visible;
         CaptionsIcon.Margin = ActualWidth < 1020 ? default : new Thickness(0, 0, 8, 0);
         ConsoleRow.Height = new GridLength(small ? 94 : compact ? 112 : 148);
-        ConsoleGap.Height = new GridLength(compact ? 14 : 20);
+        ConsoleGap.Height = new GridLength(compact ? 50 : 62);
         MainTabs.Padding = compact || ActualWidth < 1000 ? new Thickness(18, 14, 18, 16) : new Thickness(28, 24, 28, 26);
         EmptyIllustration.Height = small ? 0 : compact ? 94 : 140;
         SetupPanel.Padding = small ? new Thickness(17, 10, 17, 10) : compact ? new Thickness(20, 15, 20, 15) : new Thickness(23, 21, 23, 21);
@@ -277,11 +277,40 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _changingPause;
+
+    private async void PauseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_phase != RecorderPhase.Recording || _changingPause) return;
+        _changingPause = true;
+        var resume = _recorder.IsPaused;
+        UpdateUiState();
+        try
+        {
+            if (resume) await Task.Run(_recorder.Resume);
+            else await Task.Run(_recorder.Pause);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message, resume ? "Still paused. Check devices and try Resume again." : "Pause failed");
+        }
+        finally
+        {
+            _changingPause = false;
+            Signal.Reset();
+            if (_live is not null) _captions?.Update(_live.Status, _liveLines, _recorder.IsPaused);
+            Timer_Tick(null, EventArgs.Empty);
+            UpdateUiState();
+            UpdateLivePane();
+        }
+    }
+
     private async void StopButton_Click(object sender, RoutedEventArgs e) => await StopRecordingAsync();
 
     private async Task StopRecordingAsync()
     {
-        if (_phase != RecorderPhase.Recording) return;
+        if (_phase != RecorderPhase.Recording || _changingPause) return;
+        var automatic = _settings.AutoTranscribe ? _settings.DesktopModel : null;
         _phase = RecorderPhase.Saving;
         _captions?.Close();
         UpdateUiState();
@@ -324,6 +353,8 @@ public partial class MainWindow : Window
                 catch (Exception ex)
                 {
                     _closeAfterSave = false;
+                    // Preserve the only remaining copy of this draft on screen.
+                    automatic = null;
                     message = "Audio saved. Copy the draft below before starting another recording.";
                     ShowError(ex.Message, "Could not save live text");
                 }
@@ -352,6 +383,7 @@ public partial class MainWindow : Window
                 ReviewSearch.Load(draft.ToText(), true);
                 MinutesBox.Text = "Notes unavailable";
             }
+            automatic = null;
             ShowError(ex.Message, "Unable to finish recording");
         }
         finally
@@ -365,7 +397,17 @@ public partial class MainWindow : Window
 
         if (recording is not null)
         {
-            await EnsureRecordingCompressedAsync(recording);
+            if (automatic is null)
+            {
+                await EnsureRecordingCompressedAsync(recording);
+            }
+            else
+            {
+                // A live draft offers local labeling for manual use. Stop always
+                // uses the chosen full model, which also prepares the MP3.
+                RecordModelCombo.SelectedItem = automatic;
+                await ProcessModelAsync(recording, automatic, automatic: true);
+            }
         }
         if (_closeAfterSave)
         {
@@ -422,6 +464,14 @@ public partial class MainWindow : Window
             {
                 _displayedSecond = second;
                 ElapsedText.Text = FormatTime(elapsed);
+            }
+            if (_recorder.IsPaused)
+            {
+                ActiveMicText.Tag = ActiveOutputText.Tag = null;
+                ActiveMicText.ToolTip = ActiveOutputText.ToolTip = null;
+                ActiveMicText.Text = "Microphone paused";
+                ActiveOutputText.Text = "System audio paused";
+                return;
             }
             DisplayDevice(ActiveMicText, "Microphone", _recorder.ActiveMicrophone);
             DisplayDevice(ActiveOutputText, "System audio", _recorder.ActiveOutput);
@@ -530,11 +580,16 @@ public partial class MainWindow : Window
         PreviousTermsButton.IsEnabled = _ready;
         RecordButton.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
         StopButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        StopButton.IsEnabled = recording;
+        var paused = recording && _recorder.IsPaused;
+        PauseButton.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
+        PauseButton.IsEnabled = StopButton.IsEnabled = recording && !_changingPause;
+        PauseButton.Content = _changingPause ? "Please wait…" : paused ? "Resume" : "Pause";
+        ShortcutState.Text = paused ? "Paused" : "Recording";
+        AutoToggle.IsEnabled = AfterStopModel.IsEnabled = GeneralModelCombo.IsEnabled = _ready && (idle || recording);
         RecordCaption.Text = _phase == RecorderPhase.Testing ? "Testing audio…" :
             _phase == RecorderPhase.Starting ? "Starting…" : "Start recording";
         StopCaption.Text = recording ? "Stop recording" : "Saving…";
-        TimeCaption.Text = idle && _lastResult is not null ? "Last recording" : "Elapsed time";
+        TimeCaption.Text = paused ? "Paused" : idle && _lastResult is not null ? "Last recording" : "Elapsed time";
         LiveToggle.IsEnabled = LiveSetupButton.IsEnabled = idle && _ready;
         ApiKeyBox.IsEnabled = SaveKeyButton.IsEnabled = RemoveKeyButton.IsEnabled = idle && _ready;
         SaveGeneralButton.IsEnabled = _ready;
@@ -546,7 +601,7 @@ public partial class MainWindow : Window
             RecorderPhase.Starting => "Starting…",
             RecorderPhase.Testing => "Testing audio…",
             RecorderPhase.Saving => "Saving recording…",
-            RecorderPhase.Recording => "Recording",
+            RecorderPhase.Recording => paused ? "Paused" : "Recording",
             _ when _refreshingDevices || !_ready => "Finding devices…",
             _ when !HasDevices => "Check audio devices",
             _ when _meetingJobs.Count > 0 => $"{_meetingJobs.Count} background {(_meetingJobs.Count == 1 ? "job" : "jobs")}",
@@ -636,7 +691,7 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         if (e.Cancel) return;
-        if (_deleting is not null || IsEditingBusy || !FlushDraft())
+        if (_changingPause || _deleting is not null || IsEditingBusy || !FlushDraft())
         {
             e.Cancel = true;
             _closeAfterSave = false;
@@ -646,7 +701,10 @@ public partial class MainWindow : Window
         if (_phase == RecorderPhase.Recording)
         {
             e.Cancel = true;
-            if (MessageBox.Show(this, "Stop recording, save this meeting and close ADsum?", "Recording in progress",
+            var prompt = _settings.AutoTranscribe
+                ? $"Stop recording, transcribe with {_settings.DesktopModel.DisplayName} and then close ADsum?"
+                : "Stop recording, save this meeting and close ADsum?";
+            if (MessageBox.Show(this, prompt, "Recording in progress",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
             {
                 _closeAfterSave = true;

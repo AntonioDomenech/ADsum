@@ -21,9 +21,9 @@ public partial class CaptionsWindow : Window
         Top = recorder.Top + recorder.ActualHeight - Height - 24;
     }
 
-    internal void Update(LiveStatus status, IReadOnlyList<LiveLine> lines)
+    internal void Update(LiveStatus status, IReadOnlyList<LiveLine> lines, bool paused = false)
     {
-        Connection.Text = status.Phase switch
+        Connection.Text = paused ? "Paused" : status.Phase switch
         {
             LivePhase.Reconnecting => "Reconnecting…",
             LivePhase.Unavailable => "Offline",
@@ -36,7 +36,7 @@ public partial class CaptionsWindow : Window
         while (previous >= 0 && string.IsNullOrWhiteSpace(lines[previous].Text)) previous--;
         Previous.Text = previous < 0 ? "" : lines[previous].Text.Trim();
         Current.Text = latest >= 0 ? lines[latest].Text.Trim()
-            : status.Phase == LivePhase.Listening ? "Listening for speech…" : status.Message;
+            : paused ? "Recording paused" : status.Phase == LivePhase.Listening ? "Listening for speech…" : status.Message;
     }
 
     private void Words_ScrollChanged(object sender, ScrollChangedEventArgs e)

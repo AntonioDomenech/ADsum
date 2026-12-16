@@ -12,6 +12,14 @@ internal static class RecordingPauseChecks
         var time = new ManualTime();
         using var clock = new RecordingClock(time);
         clock.Start();
+        time.Advance(TimeSpan.FromSeconds(2));
+        clock.Pause();
+        time.Advance(TimeSpan.FromHours(2));
+        time.Pulse();
+        clock.Resume();
+        Check(clock.Elapsed == TimeSpan.FromSeconds(2) && !clock.Interrupted, "intentional pause counted as sleep");
+        clock.Dispose();
+        clock.Start();
         var format = new WaveFormat(16000, 16, 1);
         var packet = new byte[format.AverageBytesPerSecond / 10];
         long offset = 0;

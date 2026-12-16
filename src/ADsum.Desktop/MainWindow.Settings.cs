@@ -22,6 +22,7 @@ public partial class MainWindow
 
     private void UpdateKeyState()
     {
+        UpdateAfterStopHint();
         PreviousKeyButton.Visibility = _settings.HasSavedKey ? Visibility.Collapsed : Visibility.Visible;
         RemoveKeyButton.Visibility = _settings.HasSavedKey ? Visibility.Visible : Visibility.Collapsed;
         KeyStateText.Text = !_hasKey ? "No key configured" : _settings.HasSavedKey
@@ -75,8 +76,10 @@ public partial class MainWindow
 
     private void InitializeGeneralSettings()
     {
-        RecordModelCombo.ItemsSource = LibraryModelCombo.ItemsSource = GeneralModelCombo.ItemsSource = TranscriptionModelCatalog.All;
-        SelectModel(_settings.SelectedTranscriptionModel);
+        AutoToggle.IsChecked = _settings.AutoTranscribe;
+        AfterStopModel.ItemsSource = GeneralModelCombo.ItemsSource = TranscriptionModelCatalog.All;
+        RecordModelCombo.ItemsSource = LibraryModelCombo.ItemsSource = TranscriptionModelCatalog.All;
+        SelectModel(_settings.DesktopModel);
         LiveModelChoice.SelectedIndex = _settings.LiveModel == OpenAiLiveTranscription.WhisperModel ? 1 : 0;
         LiveDelayChoice.SelectedIndex = DelayIndex(_settings.CaptionDelay);
         SpeechRuntimeHint.Text = AppPaths.SpeechAssets == AppPaths.SpeechRuntime
@@ -93,7 +96,7 @@ public partial class MainWindow
         {
             selector.Tag = draft;
             selector.ItemsSource = draft is null ? TranscriptionModelCatalog.All : TranscriptionModelCatalog.WithLiveDraft;
-            selector.SelectedItem = draft is null ? _settings.SelectedTranscriptionModel : TranscriptionModelCatalog.LiveSpeakers;
+            selector.SelectedItem = draft is null ? _settings.DesktopModel : TranscriptionModelCatalog.LiveSpeakers;
             ShowProcessingChoice(selector);
         }
         finally { _syncingModelSelection = false; }
@@ -118,7 +121,8 @@ public partial class MainWindow
         _syncingModelSelection = true;
         try
         {
-            GeneralModelCombo.SelectedItem = model;
+            AfterStopModel.SelectedItem = GeneralModelCombo.SelectedItem = model;
+            UpdateAfterStopHint();
             foreach (var selector in new[] { RecordModelCombo, LibraryModelCombo })
             {
                 if (selector.Tag is null) selector.SelectedItem = model;
@@ -132,12 +136,33 @@ public partial class MainWindow
         }
     }
 
+    private void AutoToggle_Click(object sender, RoutedEventArgs e)
+    {
+        try { _settings.SetAutoTranscribe(AutoToggle.IsChecked == true); }
+        catch (Exception ex)
+        {
+            AutoToggle.IsChecked = _settings.AutoTranscribe;
+            ShowError(ex.Message, "Could not save automatic transcription");
+        }
+        UpdateAfterStopHint();
+    }
+
+    private void UpdateAfterStopHint()
+    {
+        var model = _settings.DesktopModel;
+        AfterStopHint.Text = !_settings.AutoTranscribe ? "Save audio and any live draft only." :
+            !model.RequiresOpenAiKey ? "Runs on this PC." :
+            !_hasKey ? "Add an OpenAI key in General." :
+            model.Id == TranscriptionModelCatalog.GptTranscribeId ? "Uploads to OpenAI · Two paid passes" :
+            "Uploads to OpenAI · API charges apply";
+        AfterStopModel.ToolTip = model.Description;
+    }
+
     private void TranscriptionModelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || _syncingModelSelection || sender is not ComboBox { SelectedItem: TranscriptionModelOption selected }) return;
-        // A live meeting starts on the local, words-preserving action. Choosing
-        // a different action here must not change another meeting's default.
-        if (sender is ComboBox { Tag: string } selector)
+        // Reviewing an old meeting must never change where future audio goes.
+        if (sender is ComboBox selector && (selector == RecordModelCombo || selector == LibraryModelCombo))
         {
             ShowProcessingChoice(selector);
             UpdateUiState();
@@ -151,7 +176,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            SelectModel(_settings.SelectedTranscriptionModel);
+            SelectModel(_settings.DesktopModel);
             ShowError(ex.Message, "Could not change the default model");
         }
     }
@@ -161,7 +186,7 @@ public partial class MainWindow
         try
         {
             var terms = SettingsStore.ParseGeneralTerms(GeneralTermsBox.Text);
-            _settings.SaveGeneralSettings(_settings.SelectedTranscriptionModel.Id, terms);
+            _settings.SaveGeneralSettings(_settings.DesktopModel.Id, terms);
             GeneralTermsBox.Text = string.Join(Environment.NewLine, terms);
             GeneralSettingsStateText.Text = $"Saved {terms.Count} spelling term{(terms.Count == 1 ? "" : "s")}";
         }

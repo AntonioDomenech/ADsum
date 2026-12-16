@@ -118,6 +118,8 @@ internal static class VisualChecks
             (14, "Confirm studio access on Friday and check the weather forecast the day before.") })
             SessionCaptureStore.SaveNote(meeting, SessionCapture.Create(text, TimeSpan.FromSeconds(time)) with { CreatedAt = origin.AddSeconds(time) });
         var settings = new SettingsStore(Path.Combine(root, "settings.json"));
+        if (!settings.AutoTranscribe || settings.DesktopModel.Id != TranscriptionModelCatalog.GptTranscribeId)
+            throw new Exception("New profile must automatically transcribe with GPT and speaker labels.");
         var ephemeral = Guid.NewGuid().ToString("N");
         settings.SaveOpenAiKey(ephemeral);
         if (settings.LiveTranscription || settings.OpenAiKey != ephemeral ||
@@ -133,7 +135,7 @@ internal static class VisualChecks
         settings.SetCaptionDelay("low");
         settings.SaveGeneralSettings(TranscriptionModelCatalog.LocalWhisperPyannoteId, []);
         Console.WriteLine("PASS disposable DPAPI key, opt-in and saved model, spelling and caption settings");
-        var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var app = new App { ResourcesOnly = true, ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
         var w = new MainWindow(new MeetingLibraryService(library),
             new SettingsStore(Path.Combine(root, "settings.json")), new MeetingLibraryService(old, true));
@@ -475,10 +477,78 @@ internal static class VisualChecks
             }
             finally { Environment.SetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE", mock); }
         }
+        // Run Stop on disposable audio through the real MP3 encoder, HTTP
+        // request builder and transcript writer. Stub both network transports.
+        var devices = new RouteChecks.Endpoints();
+        using var recorder = new MeetingRecorder(devices, library);
+        Field("_recorder").SetValue(w, recorder);
+        var router = Field("_transcription").GetValue(w)!;
+        var models = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var http = new System.Net.Http.HttpClient(new OpenAiTranscriptionChecks.ResponseHandler((model, _) =>
+        {
+            models.Enqueue(model);
+            return OpenAiTranscriptionChecks.Speech(model);
+        }));
+        typeof(TranscriptionRouter).GetField("_openAi", Instance)!.SetValue(router, new OpenAiTranscriptionService(http));
+        var profile = (SettingsStore)Field("_settings").GetValue(w)!;
+        profile.SaveOpenAiKey(ephemeral);
+        Field("_hasKey").SetValue(w, true);
+        w.AfterStopModel.SelectedItem = TranscriptionModelCatalog.Resolve(TranscriptionModelCatalog.GptTranscribeId);
+        w.LiveToggle.IsChecked = false;
+        async Task TogglePause()
+        {
+            w.PauseButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            for (int i = 0; i < 200 && (bool)Field("_changingPause").GetValue(w)!; i++) await Task.Delay(10);
+        }
+        for (var pass = 0; pass < 3; pass++)
+        {
+            if (pass == 1) w.AfterStopModel.SelectedItem = TranscriptionModelCatalog.Resolve(TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId);
+            if (pass == 2)
+            {
+                w.AutoToggle.IsChecked = false;
+                Call("AutoToggle_Click", w.AutoToggle, new RoutedEventArgs());
+            }
+            w.SessionNameBox.Text = $"Synthetic meeting {pass}";
+            await (Task)Call("StartAsync", false)!;
+            foreach (var device in devices.Opened.TakeLast(2)) device.Packet(2000)();
+            if (pass == 0)
+            {
+                await TogglePause();
+                if (!recorder.IsPaused || !Equals(w.PauseButton.Content, "Resume") || !w.StopButton.IsEnabled || models.Count != 0)
+                    throw new Exception("Pause finished or transcribed the recording.");
+                await Shot("Paused");
+                await TogglePause();
+                if (recorder.IsPaused || !Equals(w.PauseButton.Content, "Pause")) throw new Exception("Resume failed.");
+                foreach (var device in devices.Opened.TakeLast(2)) device.Packet(2000)();
+                await TogglePause();
+                var live = new OpenAiLiveTranscription(new LiveAudioFeed(), _ => throw new InvalidOperationException());
+                for (int i = 0; i < 100 && live.Status.Phase != LivePhase.Unavailable; i++) await Task.Delay(10);
+                live.Transcript.StartTurn(TimeSpan.Zero);
+                using var msg = System.Text.Json.JsonDocument.Parse(
+                    """{"type":"conversation.item.input_audio_transcription.completed","item_id":"a","transcript":"Original draft"}""");
+                live.Transcript.Apply(msg.RootElement);
+                Field("_live").SetValue(w, live);
+            }
+            await (Task)Call("StopRecordingAsync")!;
+            var saved = (RecordingResult)Field("_lastResult").GetValue(w)!;
+            if (!File.Exists(saved.MixedPath) || !File.Exists(Path.Combine(saved.SessionDirectory, AudioCompressionService.CompressedFileName)) ||
+                (pass != 2) != File.Exists(saved.TranscriptPath) || models.Count != (pass == 0 ? 2 : 3))
+                throw new Exception("Stop did not use the selected automatic action.");
+            if (pass == 0 && (!File.Exists(saved.LiveDraftPath) || saved.LiveDraftPath == saved.TranscriptPath ||
+                !File.ReadAllText(saved.LiveDraftPath).Contains("Original draft") ||
+                !w.ReviewSearch.Document.Contains("Speaker A: Welcome to ADsum and NORTHWIND.")))
+                throw new Exception("Automatic transcript replaced the draft or lost speakers.");
+        }
+        var finalSettings = new SettingsStore(Path.Combine(root, "settings.json"));
+        if (finalSettings.AutoTranscribe || finalSettings.DesktopModel.Id != TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId ||
+            models.Take(2).Distinct().Count() != 2 || !models.Contains(TranscriptionModelCatalog.GptTranscribeId) ||
+            models.Count(id => id == TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId) != 2) throw new Exception("Wrong model sequence or saved selection.");
+        Console.WriteLine("PASS WPF Stop with live draft, two GPT passes, changed model, disabled automation and saved settings");
+
         var encode = new TaskCompletionSource<RecordingResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         Func<IProgress<string>, Task<RecordingResult>> wait = _ => encode.Task;
         var saving = (Task)Call("RunMeetingJobAsync", source, "Preparing MP3", wait,
-            (Action<RecordingResult>)(_ => { }), "Recording saved")!;
+            (Action<RecordingResult>)(_ => { }), "Recording saved", false)!;
         var closing = new System.ComponentModel.CancelEventArgs();
         Call("OnClosing", closing);
         if (saving.IsCompleted || !closing.Cancel || Field("_closeAfterSave").GetValue(w) is not true)

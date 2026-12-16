@@ -1,5 +1,7 @@
 # Streaming audio compatibility harness
 
+The 5.2.1 tests check Pause, Resume, a failed device restart, delayed packets, Stop during a break and the shared live timeline. Run `dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release -- --render dist/preview` for the offscreen Windows checks. Synthetic recordings and simulated OpenAI responses exercise both automatic passes, a separate live draft, another model and the off switch.
+
 The 5.2 tests cover the Windows default changing between launch and recording, a connected headset that Windows leaves unselected, switching to HDMI, a missing default, Bluetooth readiness and a manual override. The 5.1 tests use synthetic audio to switch both endpoints during one recording. They check a change of format, stale callbacks, unsuccessful opens, returning devices, cancellation during a switch, continuous live audio and a single saved WAV. Run `dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release -- --routes` to run these checks and local draft-labeling tests without physical audio devices or a cloud connection.
 
 Use `--check-windows-output` separately to briefly open the current Windows loopback and compare its ID with the Windows default. This check discards samples, leaves the microphone closed and plays no sound.

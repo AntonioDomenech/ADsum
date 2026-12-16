@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ADsum.Desktop"
         xmlns:design="clr-namespace:ADsum.Desktop.Design"
-        Title="ADsum 5.2.0" Width="1220" Height="856" MinWidth="860" MinHeight="570"
+        Title="ADsum 5.2.1" Width="1220" Height="856" MinWidth="860" MinHeight="570"
         WindowStartupLocation="CenterScreen" Background="{StaticResource AppBackgroundBrush}"
         FontFamily="{StaticResource BrandFont}" Foreground="{StaticResource TextBrush}" FontSize="14"
         TextOptions.TextRenderingMode="Grayscale" UseLayoutRounding="True" FocusVisualStyle="{x:Null}">
@@ -92,7 +92,7 @@
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition x:Name="ConsoleRow" Height="148" />
-                        <RowDefinition x:Name="ConsoleGap" Height="20" />
+                        <RowDefinition x:Name="ConsoleGap" Height="62" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <Border Background="{StaticResource ConsoleGradient}" CornerRadius="19">
@@ -118,15 +118,29 @@
                                     <TextBlock x:Name="RecordCaption" Text="Start recording" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="StopButton" Grid.Column="2" Style="{StaticResource Stop}" Click="StopButton_Click"
-                                    Visibility="Collapsed" AutomationProperties.Name="Stop recording">
-                                <StackPanel Orientation="Horizontal">
-                                    <Border Background="White" CornerRadius="3" Width="14" Height="14" Margin="0,0,12,0" />
-                                    <TextBlock x:Name="StopCaption" Text="Stop recording" />
-                                </StackPanel>
-                            </Button>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="PauseButton" Style="{StaticResource Transport}" Click="PauseButton_Click"
+                                        MinWidth="118" Margin="0,0,12,0" Visibility="Collapsed" Content="Pause" />
+                                <Button x:Name="StopButton" Style="{StaticResource Stop}" Click="StopButton_Click"
+                                        Visibility="Collapsed" AutomationProperties.Name="Stop recording">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Background="White" CornerRadius="3" Width="14" Height="14" Margin="0,0,12,0" />
+                                        <TextBlock x:Name="StopCaption" Text="Stop recording" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
                         </Grid>
                     </Border>
+
+                    <DockPanel Grid.Row="1" VerticalAlignment="Center" Margin="4,0">
+                        <CheckBox x:Name="AutoToggle" Style="{StaticResource Switch}" Click="AutoToggle_Click"
+                                  VerticalAlignment="Center" AutomationProperties.Name="Transcribe on stop">
+                            <TextBlock Text="Transcribe on stop" Margin="0,0,12,0" Style="{StaticResource Label}" />
+                        </CheckBox>
+                        <ComboBox x:Name="AfterStopModel" Width="337" Margin="16,0" MinHeight="34"
+                                  AutomationProperties.Name="Model after stop" SelectionChanged="TranscriptionModelCombo_SelectionChanged" />
+                        <TextBlock x:Name="AfterStopHint" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                    </DockPanel>
 
                     <Grid Grid.Row="2">
                         <Grid.ColumnDefinitions>
@@ -596,7 +610,7 @@
                                         <Path Style="{StaticResource SectionIcon}" Data="{StaticResource DocumentIcon}" />
                                         <TextBlock Text="Transcription" Style="{StaticResource Title}" />
                                     </StackPanel>
-                                    <TextBlock Text="Default model for saved recordings" Style="{StaticResource Label}" />
+                                    <TextBlock Text="Default model after Stop" Style="{StaticResource Label}" />
                                     <ComboBox x:Name="GeneralModelCombo" SelectionChanged="TranscriptionModelCombo_SelectionChanged"
                                               AutomationProperties.Name="Default transcription model" Margin="0,8,0,9" />
                                     <TextBlock x:Name="GeneralModelDescription" Style="{StaticResource Hint}" />
@@ -698,7 +712,7 @@
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Text="ADsum" FontSize="23" FontWeight="Bold" VerticalAlignment="Center" Margin="11,0,0,0" />
-                <TextBlock VerticalAlignment="Center" Text="5.2.0" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
+                <TextBlock VerticalAlignment="Center" Text="5.2.1" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
             </StackPanel>
             <StackPanel x:Name="StatusPanel" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
                 <Ellipse x:Name="StateDot" Height="8" Width="8" Fill="{StaticResource SuccessBrush}" />
@@ -710,7 +724,7 @@
                     AutomationProperties.Name="Return to the active recording">
                 <StackPanel Orientation="Horizontal">
                     <Ellipse Height="8" Width="8" Fill="{StaticResource DangerBrush}" Margin="0,0,9,0" />
-                    <TextBlock Text="Recording" Foreground="{StaticResource DangerBrush}" />
+                    <TextBlock x:Name="ShortcutState" Text="Recording" Foreground="{StaticResource DangerBrush}" />
                     <TextBlock Text="{Binding Text, ElementName=ElapsedText}" Margin="8,0,0,0" Typography.NumeralAlignment="Tabular" />
                 </StackPanel>
             </Button>

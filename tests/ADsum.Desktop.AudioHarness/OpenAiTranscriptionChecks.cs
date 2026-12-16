@@ -170,7 +170,7 @@ internal static class OpenAiTranscriptionChecks
         ? """{"text":""}"""
         : """{"text":"","segments":[]}""";
 
-    private static string Speech(string model) => model == TranscriptionModelCatalog.GptTranscribeId
+    internal static string Speech(string model) => model == TranscriptionModelCatalog.GptTranscribeId
         ? """{"text":"Welcome to ADsum and NORTHWIND."}"""
         : """{"text":"Welcome to Add sum and North wind.","segments":[{"start":1,"end":3,"speaker":"speaker_0","text":"Welcome to Add sum and North wind."}]}""";
 
@@ -200,7 +200,7 @@ internal static class OpenAiTranscriptionChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    private sealed class ResponseHandler(
+    internal sealed class ResponseHandler(
         Func<string, string, string> respond,
         HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {

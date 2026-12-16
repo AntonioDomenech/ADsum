@@ -17,7 +17,7 @@ internal static class RouteChecks
         public override long TimestampFrequency => 1_000;
     }
 
-    private sealed class Input(WaveFormat format) : IWaveIn
+    internal sealed class Input(WaveFormat format) : IWaveIn
     {
         public bool Disposed;
         public bool FailOnStart;
@@ -47,7 +47,7 @@ internal static class RouteChecks
         }
     }
 
-    private sealed class Endpoints : ICaptureEndpoints, IDisposable
+    internal sealed class Endpoints : ICaptureEndpoints, IDisposable
     {
         internal static AudioDeviceInfo Headset => new("headset", "Bluetooth headset", false, null);
         internal static AudioDeviceInfo Laptop => new("laptop", "Built-in", true, null);
@@ -71,6 +71,43 @@ internal static class RouteChecks
         }
         public IDisposable Watch(Action signal) { Notify = signal; return this; }
         public void Dispose() { Notify = null; }
+    }
+
+    private static void VerifyPause(string root)
+    {
+        var devices = new Endpoints();
+        var library = Path.Combine(root, "manual-pause");
+        using var recorder = new MeetingRecorder(devices, library);
+        var feed = new LiveAudioFeed();
+        recorder.Start("One meeting", "headset", "headset", feed);
+        var directory = recorder.ActiveSessionDirectory;
+        var stale = devices.Opened.Select(d => d.Packet(1000)).ToArray();
+        foreach (var device in devices.Opened) device.Packet()();
+        recorder.Pause();
+        var frozen = recorder.Elapsed;
+        Thread.Sleep(350);
+        foreach (var send in stale) send();
+        Check(recorder.IsPaused && recorder.Elapsed == frozen && devices.Opened.All(d => d.Disposed) &&
+            recorder.MicrophoneLevel == 0 && recorder.SystemLevel == 0, "capture continued on pause");
+        devices.Devices = [];
+        try { recorder.Resume(); }
+        catch (InvalidOperationException) { }
+        Check(recorder.IsPaused && recorder.Elapsed == frozen, "failed resume lost the session");
+        devices.Devices = [Endpoints.Laptop];
+        recorder.Resume();
+        Check(!recorder.IsPaused && recorder.ActiveSessionDirectory == directory, "resume split the recording");
+        foreach (var send in stale) send();
+        foreach (var device in devices.Opened.TakeLast(2)) device.Packet()();
+        recorder.Pause();
+        var result = recorder.Stop();
+        Check(result.SessionDirectory == directory && Directory.GetDirectories(library).Length == 1 &&
+            result.Mixed.Duration.TotalMilliseconds is >= 199 and < 300 && result.Microphone.Peak > 0 &&
+            result.System.Peak > 0 && recorder.SavedWarning is null, "paused samples entered the saved file");
+        var frames = 0;
+        while (feed.Frames.WaitToReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult())
+            while (feed.Frames.TryRead(out _)) frames++;
+        Check(frames is >= 4 and <= 6 && !feed.HasGaps, "break leaked into live audio");
+        Console.WriteLine("PASS pause, failed resume, device change, stale packets, Stop while paused, one WAV and live feed");
     }
 
     private static void VerifySession(string root)
@@ -309,6 +346,7 @@ internal static class RouteChecks
         Check(events.OpenCount == count && events.Opened.All(e => e.Disposed) && events.Notify is null,
             "a stopped session reopened or retained a device");
         VerifyWindowsOutput(root);
+        VerifyPause(root);
         VerifySession(root);
         VerifyStopDuringHandoff();
         Console.WriteLine("PASS routes: headset, laptop, format changes, gaps, stale events, delayed readiness, reconnect and stop");

@@ -25,6 +25,15 @@ public sealed class SettingsStore
     public TranscriptionModelOption SelectedTranscriptionModel =>
         TranscriptionModelCatalog.Resolve(_settings.TranscriptionModelId);
 
+    // Preserve explicit model choices on upgrade. Keep the CLI's local
+    // fallback independent of the desktop's default after Stop.
+    internal TranscriptionModelOption DesktopModel => _settings.TranscriptionModelId is null
+        ? TranscriptionModelCatalog.Resolve(TranscriptionModelCatalog.GptTranscribeId)
+        : SelectedTranscriptionModel;
+
+    internal bool AutoTranscribe => _settings.AutoTranscribe;
+    internal void SetAutoTranscribe(bool enabled) => Save(_settings with { AutoTranscribe = enabled });
+
     public IReadOnlyList<string> GeneralTerms => NormalizeTerms(_settings.GeneralTerms ?? []);
 
     public bool HasOpenAiKey => !string.IsNullOrWhiteSpace(OpenAiKey);
@@ -256,6 +265,7 @@ public sealed class SettingsStore
 
         public string? CaptionDelay { get; set; }
 
+        public bool AutoTranscribe { get; set; } = true;
         public string? TranscriptionModelId { get; set; }
 
         public List<string>? GeneralTerms { get; set; }

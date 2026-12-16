@@ -70,6 +70,14 @@ public partial class MainWindow
         var saving = _phase == RecorderPhase.Saving;
         var issue = status?.Phase is LivePhase.Unavailable or LivePhase.Reconnecting;
         CaptionsButton.Visibility = enabled && _phase == RecorderPhase.Recording ? Visibility.Visible : Visibility.Collapsed;
+        if (_phase == RecorderPhase.Recording && _recorder.IsPaused)
+        {
+            LiveState.Text = "Paused";
+            PrivacyText.Text = "Microphone and system audio paused.";
+            EmptyHeading.Text = "Recording paused";
+            EmptyDescription.Text = "Resume to continue this meeting or Stop to finish.";
+            return;
+        }
         LiveState.Text = !enabled ? "Off" : saving ? "Finishing" : status?.Phase switch
         {
             LivePhase.Connecting => "Connecting",
@@ -109,7 +117,7 @@ public partial class MainWindow
         else if (!enabled)
         {
             EmptyHeading.Text = "Recording locally";
-            EmptyDescription.Text = "Live transcription is off. You can transcribe the saved recording when the meeting ends.";
+            EmptyDescription.Text = "Live transcription is off. The setting above controls what happens when you stop.";
         }
         else if (idle)
         {
@@ -186,7 +194,7 @@ public partial class MainWindow
             });
             _captions.Closed += (_, _) => { _captions = null; SetDisplayCadence(); };
             SetDisplayCadence();
-            _captions.Update(_live.Status, _liveLines);
+            _captions.Update(_live.Status, _liveLines, _recorder.IsPaused);
             _captions.Show();
         }
         else

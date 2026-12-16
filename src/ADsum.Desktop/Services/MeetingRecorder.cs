@@ -25,6 +25,9 @@ public sealed class MeetingRecorder : IDisposable
     private readonly ICaptureEndpoints _endpoints;
     private readonly string _library;
     private CaptureMonitor? _monitor;
+    private string _microphoneId = "";
+    private string _outputId = "";
+    public bool IsPaused => IsRecording && _clock.Paused;
     private WaveFileWriter? _microphoneWriter;
     private WaveFileWriter? _systemWriter;
     private RecordingClock _clock = new();
@@ -105,16 +108,52 @@ public sealed class MeetingRecorder : IDisposable
             _clock.Start();
             _liveAudio?.Start(_clock);
             IsRecording = true;
-            _monitor = new CaptureMonitor(_endpoints, microphoneId, outputId,
-                (bytes, count) => WritePacket(_microphoneWriter, _microphoneLevel, bytes, count, ref _microphoneTimelineBytes),
-                (bytes, count) => WritePacket(_systemWriter, _systemLevel, bytes, count, ref _systemTimelineBytes),
-                () => MarkLost(_microphoneLevel), () => MarkLost(_systemLevel));
-            _monitor.Start();
+            _microphoneId = microphoneId;
+            _outputId = outputId;
+            OpenDevices();
         }
         catch
         {
             IsRecording = false;
             StopCaptureObjects();
+            throw;
+        }
+    }
+
+    private void OpenDevices()
+    {
+        _monitor = new CaptureMonitor(_endpoints, _microphoneId, _outputId,
+            (bytes, count) => WritePacket(_microphoneWriter!, _microphoneLevel, bytes, count, ref _microphoneTimelineBytes),
+            (bytes, count) => WritePacket(_systemWriter!, _systemLevel, bytes, count, ref _systemTimelineBytes),
+            () => MarkLost(_microphoneLevel), () => MarkLost(_systemLevel));
+        _monitor.Start();
+    }
+
+    // Retire both sources so no buffered audio from the break can enter the
+    // WAVs or the live feed. Keep the writers, feed and meeting folder open.
+    public void Pause()
+    {
+        if (!IsRecording || IsPaused) return;
+        _clock.Pause();
+        var monitor = _monitor;
+        _monitor = null;
+        monitor?.Dispose();
+        _microphoneLevel.Update(0);
+        _systemLevel.Update(0);
+    }
+
+    public void Resume()
+    {
+        if (!IsPaused) return;
+        try
+        {
+            OpenDevices();
+            _clock.Resume();
+        }
+        catch
+        {
+            _monitor?.Dispose();
+            _monitor = null;
             throw;
         }
     }
@@ -205,6 +244,7 @@ public sealed class MeetingRecorder : IDisposable
 
     private void WritePacket(WaveFileWriter writer, LevelMeter meter, byte[] bytes, int count, ref long timeline)
     {
+        if (_clock.Paused) return;
         meter.Update(CalculateRms(bytes, count, writer.WaveFormat));
         WriteTimelineAligned(writer, bytes, count, ref timeline, _clock.Elapsed, _liveAudio);
     }
@@ -212,6 +252,7 @@ public sealed class MeetingRecorder : IDisposable
     private void MarkLost(LevelMeter meter)
     {
         meter.Update(0);
+        if (_clock.Paused) return;
         _hadGap = true;
         _liveAudio?.MarkGap();
     }

@@ -20,6 +20,8 @@ internal sealed class RecordingClock(TimeProvider? time = null) : IDisposable
     private TimeSpan _elapsed;
     private volatile bool _interrupted;
 
+    private volatile bool _paused;
+    internal bool Paused => _paused;
     internal bool Interrupted => _interrupted;
 
     internal void Start()
@@ -28,7 +30,7 @@ internal sealed class RecordingClock(TimeProvider? time = null) : IDisposable
         {
             if (_timer is not null) throw new InvalidOperationException("The recording clock is already running.");
             _elapsed = _prior = TimeSpan.Zero;
-            _interrupted = false;
+            _interrupted = _paused = false;
             _origin = _last = _time.GetTimestamp();
             _timer = _time.CreateTimer(static state => _ = ((RecordingClock)state!).Elapsed,
                 this, TickInterval, TickInterval);
@@ -41,7 +43,7 @@ internal sealed class RecordingClock(TimeProvider? time = null) : IDisposable
         {
             lock (_gate)
             {
-                if (_timer is null) return _elapsed;
+                if (_timer is null || _paused) return _elapsed;
                 var now = _time.GetTimestamp();
                 if (_time.GetElapsedTime(_last, now) >= PauseThreshold)
                 {
@@ -52,6 +54,25 @@ internal sealed class RecordingClock(TimeProvider? time = null) : IDisposable
                 _last = now;
                 return _elapsed = _prior + _time.GetElapsedTime(_origin, now);
             }
+        }
+    }
+
+    internal void Pause()
+    {
+        lock (_gate)
+        {
+            _prior = Elapsed;
+            _paused = true;
+        }
+    }
+
+    internal void Resume()
+    {
+        lock (_gate)
+        {
+            if (!_paused) return;
+            _origin = _last = _time.GetTimestamp();
+            _paused = false;
         }
     }
 

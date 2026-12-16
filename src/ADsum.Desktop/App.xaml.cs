@@ -7,11 +7,15 @@ namespace ADsum.Desktop;
 
 public partial class App : Application
 {
+    // The offscreen WPF harness loads resources and creates its own isolated window.
+    internal bool ResourcesOnly { get; init; }
+
     private SingleInstanceMarker? _instanceMarker;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (ResourcesOnly) return;
 
         // Check before the single-instance handler, which can also write a
         // result file. The previous installation's data is never an output.

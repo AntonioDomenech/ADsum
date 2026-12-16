@@ -40,6 +40,11 @@ public partial class MainWindow
     {
         if (selector.SelectedItem is not TranscriptionModelOption model ||
             (selector.Tag as string) != source.LiveDraftPath) return;
+        await ProcessModelAsync(source, model);
+    }
+
+    private async Task ProcessModelAsync(RecordingResult source, TranscriptionModelOption model, bool automatic = false)
+    {
         if (model == TranscriptionModelCatalog.LiveSpeakers)
         {
             if (source.LiveDraftPath is null) return;
@@ -63,8 +68,16 @@ public partial class MainWindow
         if (model.RequiresOpenAiKey && string.IsNullOrWhiteSpace(apiKey))
         {
             ShowKeySetup(forLive: false);
+            if (automatic)
+            {
+                TranscriptStateText.Text = "Audio saved. Add an OpenAI key in General, then click Transcribe.";
+                _closeAfterSave = false;
+                await EnsureRecordingCompressedAsync(source);
+            }
             return;
         }
+        if (automatic && !_hasLiveText)
+            ReviewSearch.Load("Transcribing the saved recording…", false);
         var notesModel = _settings.NotesModel;
         var generalTerms = _settings.GeneralTerms;
         var localTitle = _settings.UseLocalTopicNaming || string.IsNullOrWhiteSpace(apiKey);
@@ -90,7 +103,8 @@ public partial class MainWindow
                 topic ??= MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
             }
             return MeetingArtifactStore.SaveTranscript(source, transcript, model, run.CompressedAudioPath, generalTerms, topic);
-        }, result => ShowCompletedTranscript(source, result, transcript.Trim(), $"Saved with {model.DisplayName}"));
+        }, result => ShowCompletedTranscript(source, result, transcript.Trim(), $"Saved with {model.DisplayName}"),
+            newRecording: automatic);
     }
 
     private void ShowCompletedTranscript(RecordingResult source, RecordingResult result, string text, string message)
@@ -98,7 +112,8 @@ public partial class MainWindow
         if (ReplaceLastResult(source, result))
         {
             ReviewSearch.Load(text, true);
-            TranscriptStateText.Text = message;
+            TranscriptStateText.Text = File.Exists(Path.Combine(result.SessionDirectory, MeetingArtifactStore.WarningFileName))
+                ? "Transcript saved · Recording interrupted. Check the audio." : message;
             ReviewTabs.SelectedIndex = 0;
         }
         if (SamePath(SelectedMeeting?.DirectoryPath, source.SessionDirectory))
@@ -163,11 +178,20 @@ public partial class MainWindow
     }
 
     private async Task RunMeetingJobAsync(RecordingResult source, string operation,
-        Func<IProgress<string>, Task<RecordingResult>> action, Action<RecordingResult> onSuccess, string? savedMessage = null)
+        Func<IProgress<string>, Task<RecordingResult>> action, Action<RecordingResult> onSuccess,
+        string? savedMessage = null, bool newRecording = false)
     {
         var key = source.SessionDirectory;
+        // A library check takes a snapshot before a new recording exists.
+        // Its work on older meetings must not suppress the automatic job.
         if (!AppPaths.IsWritableMeeting(key, _library.RootDirectory) || _deleting is not null ||
-            (savedMessage is null && (IsEditingBusy || _compressionMigrationActive || !FlushDraft()))) return;
+            (savedMessage is null && (IsEditingBusy || (_compressionMigrationActive && !newRecording) || !FlushDraft())))
+        {
+            if (SamePath(_lastResult?.SessionDirectory, key))
+                TranscriptStateText.Text = "Audio saved. Finish other work, then click Transcribe.";
+            _closeAfterSave = false;
+            return;
+        }
         var job = new MeetingJob(operation, userRequested: savedMessage is null);
         if (!_meetingJobs.TryAdd(key, job)) return;
         if (savedMessage is null) StopPlayback();
@@ -208,7 +232,10 @@ public partial class MainWindow
             }
             else
             {
-                Report($"{operation} failed");
+                _closeAfterSave = false;
+                Report($"{operation} failed · Audio saved");
+                if (SamePath(_lastResult?.SessionDirectory, key) && !_hasLiveText && source.TranscriptPath is null)
+                    ReviewSearch.Load("The recording is saved. Click Transcribe to try again.", false);
                 ShowError(ex.Message, operation);
             }
         }
