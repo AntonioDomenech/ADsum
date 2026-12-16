@@ -1,8 +1,10 @@
-# ADsum 5.1.0 for Windows
+# ADsum 5.1.2 for Windows
 
-**Preview release.** Extract the whole ZIP into a new folder. Open **ADsum-5.1.0** and run **ADsum5.exe**. Keep the files together. This unsigned Windows x64 build includes the .NET runtime. You can keep [ADsum 4.1.0](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0) installed and running.
+**Stable release.** Extract the whole ZIP into a new folder. Open **ADsum-5.1.2** and run **ADsum5.exe**. Keep the files together. This unsigned Windows x64 build includes the .NET runtime. You can keep [ADsum 4.1.0](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0) installed and running.
 
-**Updating from 5.0** · Stop and save your meeting, wait for background work to finish and close the old app. Open the new executable and update any shortcuts. Both versions use the same local profile. Your selected live setting, spelling terms, key and meeting library carry over. New speaker copies can appear as legacy transcripts if you open them in 5.0.
+**Fixed in 5.1.2** · A dropdown tooltip could close the app while switching to the earlier library. You can now browse older meetings and select saved transcript versions in place.
+
+**Updating from 5.x** · Stop and save your meeting, wait for background work to finish and close the old app. Open the new executable and update any shortcuts. All 5.x versions use the same local profile. Your selected live setting, spelling terms, key and meeting library carry over. New speaker copies can appear as legacy transcripts if you open them in 5.0.
 
 ## Try it safely
 

@@ -2,13 +2,15 @@
 
 ADsum records your microphone and the sound you hear on Windows. You can follow live captions, keep timestamped notes, review speakers alongside the audio and create meeting minutes. The repository also contains a separate Python recorder and CLI.
 
-## ADsum 5.1.0 desktop preview
+## ADsum 5.1.2 for Windows
 
-[Download for Windows x64](https://github.com/AntonioDomenech/ADsum/releases/download/v5.1.0/ADsum-v5.1.0-windows-x64.zip) · [SHA-256](https://github.com/AntonioDomenech/ADsum/releases/download/v5.1.0/ADsum-v5.1.0-windows-x64.zip.sha256) · [Stable 4.1.0 release](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0)
+[Download for Windows x64](https://github.com/AntonioDomenech/ADsum/releases/download/v5.1.2/ADsum-v5.1.2-windows-x64.zip) · [SHA-256](https://github.com/AntonioDomenech/ADsum/releases/download/v5.1.2/ADsum-v5.1.2-windows-x64.zip.sha256) · [Previous stable release (4.1.0)](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0)
+
+**Fixed in 5.1.2** · You can switch between ADsum 5 and the read-only 4.1 library without a dropdown tooltip closing the app. Existing transcripts stay in place.
 
 **New in 5.1** · Switch from a headset to the laptop and back during one recording. Add speaker labels locally to live text without another transcription.
 
-Extract the ZIP into a new location. Open **ADsum-5.1.0 → ADsum5.exe**. The Windows x64 runtime is included. This unsigned preview uses a separate process lock and profile at `%LOCALAPPDATA%\ADsum5`. Close 5.0 after it finishes saving. Version 5.1 reuses its settings, live preference and recordings. Keep your older app and its data.
+Extract the ZIP into a new location. Open **ADsum-5.1.2 → ADsum5.exe**. The Windows x64 runtime is included. This unsigned release uses the ADsum 5 profile at `%LOCALAPPDATA%\ADsum5`. Let any previous 5.x version finish saving, then close it before starting 5.1.2. Your 5.x settings and recordings carry over. The 4.1 profile stays separate.
 
 1. Choose both devices on **Record**. Select the headset microphone if you want ADsum to return to it after a disconnect. Run **Test audio** before a call. Leave live off for a local test.
 2. Select **Start recording**. Add personal notes, screenshots or attachments. If live transcription is enabled, choose **Pop out** for adjustable captions.
@@ -43,7 +45,7 @@ Build and verify a release with PowerShell.
 
 ```powershell
 .\scripts\build_windows.ps1
-Get-FileHash .\dist\ADsum-v5.1.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\dist\ADsum-v5.1.2-windows-x64.zip -Algorithm SHA256
 ```
 
 The build produces the ZIP and its `.sha256` file in `dist`. It validates the app version and an explicit list of allowed files. The archive includes a versioned top-level directory, the executable, local runtime setup files, the user guide, copy script and licenses. Downloaded models, credentials and meeting files are excluded.
@@ -53,6 +55,7 @@ The streaming harness works offline on .NET 10 using a simulated WebSocket peer 
 ```powershell
 dotnet run --project tests/ADsum.LiveHarness -c Release
 dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release
+dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release -- --render .\dist\ui-checks
 dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release -- --memory-minutes 90
 ```
 

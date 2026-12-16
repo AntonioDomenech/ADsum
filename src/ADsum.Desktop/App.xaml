@@ -237,7 +237,8 @@
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                 <Setter Property="MaxDropDownHeight" Value="310" />
                 <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
-                <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self},Path=SelectedItem}" />
+                <!-- A selected ComboBoxItem already belongs to the menu. Only its text can be reused safely. -->
+                <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self},Path=Text}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ComboBox">

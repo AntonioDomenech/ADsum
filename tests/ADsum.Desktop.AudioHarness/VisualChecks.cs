@@ -41,6 +41,24 @@ internal static class VisualChecks
         if (error is not null) throw new InvalidOperationException("WPF check failed", error);
     }
 
+    private static void CheckDropdownToolTip(ComboBox combo)
+    {
+        // Lay out the real menu off screen so its items already have a visual parent.
+        combo.ApplyTemplate();
+        var menu = (System.Windows.Controls.Primitives.Popup)combo.Template.FindName("PART_Popup", combo);
+        var bounds = new Size(420, 310);
+        menu.Child.Measure(bounds);
+        menu.Child.Arrange(new Rect(menu.Child.DesiredSize));
+        if (combo.SelectedItem is ComboBoxItem item && VisualTreeHelper.GetParent(item) is null)
+            throw new Exception($"{combo.Name} did not render its selected item.");
+
+        var tip = new ToolTip { Content = ToolTipService.GetToolTip(combo) };
+        tip.Measure(bounds);
+        if (tip.Content is not string label || string.IsNullOrWhiteSpace(label) || label != combo.Text)
+            throw new Exception($"{combo.Name} tooltip should show the selected text.");
+        Console.WriteLine($"PASS {combo.Name} tooltip: {label}");
+    }
+
     private static void ShowOffScreen(Window w, int width, int height)
     {
         w.ShowActivated = false;
@@ -84,6 +102,10 @@ internal static class VisualChecks
         var archived = Directory.CreateDirectory(Path.Combine(old, "20261201-0930-studio-brief")).FullName;
         File.Copy(Path.Combine(meeting, "recording.wav"), Path.Combine(archived, "recording.wav"));
         File.WriteAllText(Path.Combine(archived, "transcription-local-whisper-pyannote-brief.md"), transcript);
+        var earlierVersion = Path.Combine(archived, "transcription.md");
+        File.WriteAllText(earlierVersion, "Original studio transcript.");
+        File.SetLastWriteTimeUtc(earlierVersion, DateTime.UtcNow.AddDays(-1));
+        var earlierWrite = File.GetLastWriteTimeUtc(earlierVersion);
         var previous = Directory.CreateDirectory(Path.Combine(old, "20260101-0900-synthetic-archive")).FullName;
         var note = Path.Combine(previous, "transcription.md");
         File.WriteAllText(note, new string('a', 150000) + "\n2:01 - 2:05  Speaker A: Needle beyond the first page.");
@@ -236,10 +258,12 @@ internal static class VisualChecks
         }
         w.LibraryTranscriptVersionCombo.SelectedIndex = 1;
         await WaitForPreview();
+        CheckDropdownToolTip(w.LibraryTranscriptVersionCombo);
         if (w.LibraryTurns.Items.Count != 1 || TranscriptSearch.TimeForTurn(w.LibraryTurns.Items[0]) != TimeSpan.Zero ||
             w.LibraryFind.Document.Contains("Speaker")) throw new Exception("Live draft times or speaker labels changed.");
         w.LibraryTranscriptVersionCombo.SelectedIndex = 0;
         await WaitForPreview();
+        CheckDropdownToolTip(w.LibraryTranscriptVersionCombo);
         await Task.Delay(70);
         // Exercise the same PNG and attachment stores with a synthetic WPF
         // region. This test never reads the desktop or opens a user file.
@@ -298,10 +322,18 @@ internal static class VisualChecks
         w.LibrarySource.SelectedIndex = 1;
         await WaitForPreview();
         await SelectMeeting(archived);
+        CheckDropdownToolTip(w.LibrarySource);
         if (w.LibraryDeleteButton.IsEnabled || w.LibraryTranscribeButton.IsEnabled || w.LibraryCreateNotesButton.IsEnabled ||
             w.LibraryContinueNotesButton.IsEnabled || w.ReadOnlyBanner.Visibility != Visibility.Visible)
             throw new Exception("Earlier meeting is writable.");
         await Shot("Read-only");
+        w.LibraryTranscriptVersionCombo.SelectedIndex = 1;
+        await WaitForPreview();
+        CheckDropdownToolTip(w.LibraryTranscriptVersionCombo);
+        if (!w.LibraryFind.Document.Contains("Original studio transcript.") ||
+            File.GetLastWriteTimeUtc(earlierVersion) != earlierWrite)
+            throw new Exception("Could not read the older transcript version without modifying it.");
+        Console.WriteLine("PASS earlier transcript version opened read-only");
         await SelectMeeting(previous);
         w.LibraryFind.Query.Text = "needle";
         await Task.Delay(60);
@@ -311,6 +343,7 @@ internal static class VisualChecks
         Console.WriteLine("PASS read-only library and search beyond 128 KiB");
         w.LibrarySource.SelectedIndex = 0;
         await WaitForPreview();
+        CheckDropdownToolTip(w.LibrarySource);
         w.LibraryFind.Query.Text = "studio";
         if (w.LibraryTurns.Visibility != Visibility.Collapsed || w.LibraryTranscriptBox.SelectedText != "studio")
             throw new Exception("Search needs to switch to selectable text.");
@@ -323,6 +356,7 @@ internal static class VisualChecks
         w.Width = 1220; w.Height = 820;
         w.MainTabs.SelectedIndex = 2;
         await Shot("General");
+        CheckDropdownToolTip(w.LiveModelChoice);
         w.GeneralModelCombo.SelectedItem = TranscriptionModelCatalog.Resolve(TranscriptionModelCatalog.HybridId);
         w.Width = 860; w.Height = 570;
         await Shot("General-compact", scale: 1.25);

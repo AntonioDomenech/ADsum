@@ -10,8 +10,8 @@
     <AssemblyName>ADsum5</AssemblyName>
     <RootNamespace>ADsum.Desktop</RootNamespace>
     <ApplicationIcon>Design\ADsum5.ico</ApplicationIcon>
-    <Version>5.1.0</Version>
-    <FileVersion>5.1.0.0</FileVersion>
+    <Version>5.1.2</Version>
+    <FileVersion>5.1.2.0</FileVersion>
     <Product>ADsum 5</Product>
     <Description>ADsum 5 meeting recorder</Description>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
