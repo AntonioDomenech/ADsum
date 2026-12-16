@@ -420,7 +420,7 @@ public partial class App : Application
             var result = await recorder.RunDeviceTestAsync(
                 "Smoke test",
                 microphone.Id,
-                output.Id,
+                string.IsNullOrWhiteSpace(outputContains) ? AudioDeviceService.FollowWindows : output.Id,
                 TimeSpan.FromSeconds(duration),
                 TimeSpan.FromSeconds(Math.Max(0, toneDelay)));
 

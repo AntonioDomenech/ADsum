@@ -21,6 +21,7 @@ internal sealed class CaptureRoute(ICaptureEndpoints endpoints, bool microphone,
     private volatile bool _changed;
 
     internal AudioDeviceInfo? Active => _current is { Failed: false } active ? active.Device : null;
+    internal bool FollowsWindowsOutput => !microphone && preferredId == AudioDeviceService.FollowWindows;
     internal bool Changed => _changed;
     internal bool Cancelled => _disposed;
     internal bool NeedsRetry => Active is null || _retry.Count > 0;
@@ -71,11 +72,14 @@ internal sealed class CaptureRoute(ICaptureEndpoints endpoints, bool microphone,
         }
 
         var available = endpoints.List(microphone);
+        // Never substitute another connected speaker for the Windows mix.
+        // During a Bluetooth transition Windows may briefly report no default.
+        var automaticOutput = FollowsWindowsOutput;
         var preferred = available.FirstOrDefault(d => d.Id.Equals(preferredId, StringComparison.OrdinalIgnoreCase));
         if (!_initialized)
         {
             _initialized = true;
-            _followDefault = string.IsNullOrEmpty(preferredId) || preferred?.IsDefault == true;
+            _followDefault = string.IsNullOrEmpty(preferredId) || (microphone && preferred?.IsDefault == true);
             _preferredName = preferred is null ? null : Name(preferred);
         }
         // Some Bluetooth drivers assign a fresh endpoint ID on reconnection.
@@ -92,15 +96,19 @@ internal sealed class CaptureRoute(ICaptureEndpoints endpoints, bool microphone,
             current = null;
         }
 
+        var retryDelay = TimeSpan.FromMilliseconds(automaticOutput ? 350 : 2000);
         foreach (var id in _retry.Keys.ToArray())
-            if (!available.Any(d => d.Id == id) || time.GetElapsedTime(_retry[id]) >= TimeSpan.FromSeconds(2))
+            if (!available.Any(d => d.Id == id) || time.GetElapsedTime(_retry[id]) >= retryDelay)
                 _retry.Remove(id);
 
         var systemDefault = available.FirstOrDefault(d => d.IsDefault);
         var target = _followDefault && !_restore ? systemDefault ?? preferred : preferred ?? systemDefault;
         Exception? error = null;
-        foreach (var device in new[] { target, systemDefault, preferred, current?.Device }
-                     .OfType<AudioDeviceInfo>().Concat(available).DistinctBy(d => d.Id))
+        var candidates = automaticOutput
+            ? available.Where(d => d.IsDefault)
+            : new[] { target, systemDefault, preferred, current?.Device }
+                .OfType<AudioDeviceInfo>().Concat(available).DistinctBy(d => d.Id);
+        foreach (var device in candidates)
         {
             if (_disposed) return;
             if (current?.Device.Id == device.Id) return;
@@ -136,6 +144,11 @@ internal sealed class CaptureRoute(ICaptureEndpoints endpoints, bool microphone,
                 _retry[device.Id] = time.GetTimestamp();
             }
         }
+        // Open the new output before retiring the old one when possible.
+        // On failure show Reconnecting instead of capturing an unrelated mix.
+        if (automaticOutput && current is not null) Drop(current);
+        if (starting && automaticOutput && Active is null)
+            throw new InvalidOperationException("Windows audio output is unavailable. Check Windows sound settings and try again.", error);
         if (starting && Active is null)
             throw new InvalidOperationException($"Could not open {Kind}. " +
                 (error?.Message ?? "Connect a device and refresh."), error);
@@ -213,7 +226,20 @@ internal sealed class CaptureMonitor : IDisposable
     internal void Start()
     {
         Mic.Reconcile(starting: true);
-        Output.Reconcile(starting: true);
+        // Opening a Bluetooth mic can briefly replace its playback endpoint.
+        // Allow Windows to finish switching profiles before reporting failure.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Output.Reconcile(starting: true);
+                break;
+            }
+            catch (InvalidOperationException) when (Output.FollowsWindowsOutput && attempt < 4)
+            {
+                Thread.Sleep(375);
+            }
+        }
         _watch = Task.Factory.StartNew(Watch, CancellationToken.None,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }

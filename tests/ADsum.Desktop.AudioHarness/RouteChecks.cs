@@ -107,6 +107,95 @@ internal static class RouteChecks
         Check(feed.HasGaps && audible >= 6, "caption feed lost a route or missed the gap flag");
     }
 
+    // Opt-in hardware check. No mic, playback, files or network.
+    internal static void CheckWindowsOutput()
+    {
+        var devices = new CaptureEndpoints();
+        var selection = AudioDeviceService.OutputChoices(devices.List(false)).Single(d => d.IsDefault);
+        using var route = new CaptureRoute(devices, false, selection.Id,
+            (_, _) => { }, () => { }, () => { }, TimeProvider.System);
+        route.Reconcile(true);
+        Thread.Sleep(500);
+        using var output = new AudioDeviceService().GetRenderDevice(AudioDeviceService.FollowWindows);
+        Check(route.Active?.Id == output.ID, "loopback does not match the current Windows output");
+        Console.WriteLine($"PASS Windows loopback opened on {output.FriendlyName}");
+    }
+
+    private static void VerifyWindowsOutput(string root)
+    {
+        var devices = new Endpoints();
+        var selection = AudioDeviceService.OutputChoices(devices.Devices).Single(d => d.IsDefault);
+        var starting = new Endpoints { Devices = [Endpoints.Headset with { IsDefault = true }], RejectHeadset = true };
+        var opens = 0;
+        starting.OnOpen = () => starting.RejectHeadset = ++opens == 2; // mic opens, first loopback fails
+        using (var monitor = new CaptureMonitor(starting, "headset", selection.Id, (_, _) => { },
+            (_, _) => { }, () => { }, () => { }))
+        {
+            monitor.Start();
+            Check(monitor.Output.Active?.Id == "headset" && opens == 3, "failed to retry Bluetooth startup");
+        }
+        var speakers = Endpoints.Laptop with { IsDefault = false };
+        var headphones = Endpoints.Headset with { IsDefault = true };
+        var display = new AudioDeviceInfo("display", "HDMI", true, null);
+        // ADsum opened on speakers, but Windows switched before Record.
+        devices.Devices = [speakers, headphones];
+        using var recording = new MeetingRecorder(devices, Path.Combine(root, "automatic"));
+        var feed = new LiveAudioFeed();
+        recording.Start("Automatic", "laptop", selection.Id, feed);
+        Check(recording.ActiveOutput?.Id == "headset", "captured the startup snapshot");
+        Check(SpinWait.SpinUntil(() => devices.Notify != null, 2000), "no output notifications");
+        var directory = recording.ActiveSessionDirectory;
+        void Switch(string? expected, params AudioDeviceInfo[] available)
+        {
+            devices.Devices = available;
+            devices.Notify!();
+            Check(SpinWait.SpinUntil(() => recording.ActiveOutput?.Id == expected, 2000),
+                $"wrong Windows output, expected {expected}");
+            Check(recording.ActiveMicrophone?.Id == "laptop" && recording.ActiveSessionDirectory == directory,
+                "output change disturbed microphone or meeting");
+            if (expected is not null)
+            {
+                Input output;
+                lock (devices.Opened) output = devices.Opened.Last();
+                output.Packet()();
+            }
+        }
+        Switch("headset", speakers, headphones);
+        Switch("display", speakers, Endpoints.Headset, display);
+        Switch("laptop", Endpoints.Laptop); // disconnect headphones
+        var opened = devices.OpenCount;
+        Switch("laptop", Endpoints.Headset, Endpoints.Laptop);
+        Check(devices.OpenCount == opened, "reconnecting headphones stole the Windows output");
+        Switch(null, speakers, Endpoints.Headset);
+        Check(recording.CaptureWarning?.Contains("output") == true, "missing default went unnoticed");
+        Switch("headset", speakers, headphones);
+        Switch("laptop", Endpoints.Laptop, Endpoints.Headset);
+        var result = recording.Stop();
+        Check(result.System.Peak > 0 && result.Mixed.Duration.TotalMilliseconds >= 590 &&
+            result.SessionDirectory == directory, "automatic output lost recorded audio");
+        var audible = 0;
+        while (feed.Frames.WaitToReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult())
+            while (feed.Frames.TryRead(out var frame))
+                if (frame.Pcm.Any(b => b != 0)) audible++;
+        Check(audible > 0 && feed.HasGaps, "automatic output missing from captions");
+
+        var clock = new Clock();
+        using var manual = new CaptureRoute(devices, false, "laptop", (_, _) => { }, () => { }, () => { }, clock);
+        manual.Reconcile(true);
+        using var automatic = new CaptureRoute(devices, false, selection.Id, (_, _) => { }, () => { }, () => { }, clock);
+        automatic.Reconcile(true);
+        devices.Devices = [speakers, headphones];
+        devices.RejectHeadset = true;
+        automatic.Reconcile();
+        Check(automatic.Active is null && automatic.NeedsRetry, "wrong mix during Bluetooth startup");
+        devices.RejectHeadset = false;
+        clock.Ticks += 400;
+        automatic.Reconcile();
+        manual.Reconcile();
+        Check(automatic.Active?.Id == "headset" && manual.Active?.Id == "laptop", "manual and automatic outputs confused");
+        Console.WriteLine("PASS Windows output at Record, HDMI, disconnect, reconnect, delayed readiness, manual override and live feed");
+    }
+
     private static void VerifyStopDuringHandoff()
     {
         var devices = new Endpoints();
@@ -219,6 +308,7 @@ internal static class RouteChecks
         wake();
         Check(events.OpenCount == count && events.Opened.All(e => e.Disposed) && events.Notify is null,
             "a stopped session reopened or retained a device");
+        VerifyWindowsOutput(root);
         VerifySession(root);
         VerifyStopDuringHandoff();
         Console.WriteLine("PASS routes: headset, laptop, format changes, gaps, stale events, delayed readiness, reconnect and stop");

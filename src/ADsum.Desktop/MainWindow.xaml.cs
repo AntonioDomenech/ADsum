@@ -162,8 +162,8 @@ public partial class MainWindow : Window
             var devices = await (scan ?? ScanDevicesAsync());
             if (_closed) return;
             SelectDevice(MicrophoneCombo, devices.Inputs, microphone);
-            SelectDevice(OutputCombo, devices.Outputs, output);
-            DeviceStatus.Text = HasDevices ? "" : "Connect a microphone and an output device, then refresh.";
+            SelectDevice(OutputCombo, AudioDeviceService.OutputChoices(devices.Outputs), output);
+            DeviceStatus.Text = HasDevices ? "" : "Connect a microphone and refresh.";
         }
         catch (Exception)
         {
@@ -188,8 +188,8 @@ public partial class MainWindow : Window
     private void DeviceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         MicrophoneWarningText.Text = (MicrophoneCombo.SelectedItem as AudioDeviceInfo)?.Warning ?? "";
-        var warning = (OutputCombo.SelectedItem as AudioDeviceInfo)?.Warning;
-        OutputWarningText.Text = warning == MicrophoneWarningText.Text ? "" : warning ?? "";
+        OutputWarningText.Text = OutputCombo.SelectedItem is AudioDeviceInfo { Id.Length: > 0 }
+            ? "Manual output for this meeting. Choose Automatic to follow Windows." : "";
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshDevicesAsync();
@@ -379,6 +379,8 @@ public partial class MainWindow : Window
         MicLevelBar.Value = SystemLevelBar.Value = 0;
         Signal.Reset();
         _recordingResources.EndRecording();
+        // A manual output is for one meeting. A test must keep the selection.
+        if (_phase == RecorderPhase.Saving) OutputCombo.SelectedValue = AudioDeviceService.FollowWindows;
         _phase = RecorderPhase.Idle;
         if (_routeMessage is not null && DeviceStatus.Text == _routeMessage) DeviceStatus.Text = "";
         if (_routeMessage is not null && !_closeAfterSave) _ = RefreshDevicesAsync();

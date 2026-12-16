@@ -18,6 +18,11 @@ Directory.CreateDirectory(root);
 
 try
 {
+    if (args is ["--check-windows-output"])
+    {
+        RouteChecks.CheckWindowsOutput();
+        return;
+    }
     if (args.Length == 2 && args[0] is "--render" or "--render-playback")
     {
         VisualChecks.Run(root, Path.GetFullPath(args[1]), args[0] == "--render-playback");

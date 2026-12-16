@@ -1,6 +1,8 @@
 # Streaming audio compatibility harness
 
-The 5.1 tests use synthetic audio to switch both endpoints during one recording. They check a change of format, stale callbacks, unsuccessful opens, returning devices, cancellation during a switch, continuous live audio and a single saved WAV. Run `dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release -- --routes` to run these checks and local draft-labeling tests without physical audio devices or a cloud connection.
+The 5.2 tests cover the Windows default changing between launch and recording, a connected headset that Windows leaves unselected, switching to HDMI, a missing default, Bluetooth readiness and a manual override. The 5.1 tests use synthetic audio to switch both endpoints during one recording. They check a change of format, stale callbacks, unsuccessful opens, returning devices, cancellation during a switch, continuous live audio and a single saved WAV. Run `dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release -- --routes` to run these checks and local draft-labeling tests without physical audio devices or a cloud connection.
+
+Use `--check-windows-output` separately to briefly open the current Windows loopback and compare its ID with the Windows default. This check discards samples, leaves the microphone closed and plays no sound.
 
 Set `ADSUM_TEST_SPEAKERS=1` for the optional offscreen render test on a machine with the local Python runtime. This exercises the Record and Library actions using the mock speaker worker and a temporary recording.
 

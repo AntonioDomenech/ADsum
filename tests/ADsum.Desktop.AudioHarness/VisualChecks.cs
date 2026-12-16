@@ -171,8 +171,19 @@ internal static class VisualChecks
         if (!(bool)Field("_ready").GetValue(w)!) throw new InvalidOperationException("Startup failed.");
         // Never render machine-specific endpoint or profile details in screenshots.
         w.MicrophoneCombo.ItemsSource = new[] { new AudioDeviceInfo("test-mic", "Microphone array (default)", true, null) };
-        w.OutputCombo.ItemsSource = new[] { new AudioDeviceInfo("test-output", "Speakers (default)", true, null) };
-        w.MicrophoneCombo.SelectedIndex = w.OutputCombo.SelectedIndex = 0;
+        if (w.OutputCombo.SelectedValue is not AudioDeviceService.FollowWindows)
+            throw new Exception("Startup pinned the output to a physical device.");
+        w.OutputCombo.ItemsSource = AudioDeviceService.OutputChoices([new("test-output", "Speakers (default)", true, null)]);
+        w.MicrophoneCombo.SelectedIndex = 0;
+        w.OutputCombo.SelectedIndex = 1;
+        SetPhase("Testing");
+        Call("FinishCapture");
+        if (w.OutputCombo.SelectedValue as string != "test-output") throw new Exception("Audio test reset the manual output.");
+        SetPhase("Saving");
+        Call("FinishCapture");
+        if (w.OutputCombo.SelectedValue is not AudioDeviceService.FollowWindows)
+            throw new Exception("Manual output carried into the next meeting.");
+        Console.WriteLine("PASS automatic Windows output at startup and after a manual meeting");
         w.DeviceStatus.Text = "";
         Field("_hasKey").SetValue(w, false);
         Call("UpdateKeyState");

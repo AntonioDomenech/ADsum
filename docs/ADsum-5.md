@@ -1,14 +1,14 @@
-# ADsum 5.1.2 for Windows
+# ADsum 5.2.0 for Windows
 
-**Stable release.** Extract the whole ZIP into a new folder. Open **ADsum-5.1.2** and run **ADsum5.exe**. Keep the files together. This unsigned Windows x64 build includes the .NET runtime. You can keep [ADsum 4.1.0](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0) installed and running.
+**Stable release.** Extract the whole ZIP into a new folder. Open **ADsum-5.2.0** and run **ADsum5.exe**. Keep the files together. This unsigned Windows x64 build includes the .NET runtime. You can keep [ADsum 4.1.0](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0) installed and running.
 
-**Fixed in 5.1.2** · A dropdown tooltip could close the app while switching to the earlier library. You can now browse older meetings and select saved transcript versions in place.
+**New in 5.2.0** · **System audio → Automatic (follow Windows)** checks your Windows output when recording starts and follows changes during the meeting. You can change the output in Windows even when several devices stay connected.
 
 **Updating from 5.x** · Stop and save your meeting, wait for background work to finish and close the old app. Open the new executable and update any shortcuts. All 5.x versions use the same local profile. Your selected live setting, spelling terms, key and meeting library carry over. New speaker copies can appear as legacy transcripts if you open them in 5.0.
 
 ## Try it safely
 
-1. Wait until your current call and recording finish. Leave **Live transcription** off. On **Record**, choose the microphone and the output where you hear the call.
+1. Wait until your current call and recording finish. Leave **Live transcription** off. On **Record**, choose your microphone and leave system audio on **Automatic (follow Windows)**.
 2. Select **Test audio**. It plays a tone and records six seconds locally. Speak and check both meters. Check Windows microphone permissions and sound settings if a device is missing. Before recording, choose **Refresh** if a recently connected device is missing.
 3. Enter an optional meeting title. Choose **Start recording**, make a short test, then **Stop recording**. Wait for saving to finish. Play the result and check that you can hear both sides before relying on it for a meeting.
 4. Open **Library**. The first list is for new recordings. Switch to **ADsum 4.1 · read-only** to browse the earlier library in place. Check a meeting, its transcript versions and personal notes. Return to **ADsum 5** to work on new recordings.
@@ -19,10 +19,12 @@ ADsum 5 uses `%LOCALAPPDATA%\ADsum5`. The earlier profile stays under `%LOCALAPP
 
 ## Put away a headset during a meeting
 
-1. On **Record**, select the headset microphone and the output where you hear the call. Start recording.
-2. When Windows disconnects the headset, ADsum looks for a working microphone and output. It prefers the Windows default for each missing device. The other channel can keep recording independently. The new microphone may pick up voices in the room. When live is on, the new sources also feed live transcription.
-3. Reconnect the same headset. Watch the active device names and meters. ADsum switches back as the endpoints become ready. A device initially selected as the Windows default can also follow changes to that default.
+1. Leave system audio on **Automatic (follow Windows)**. If you want ADsum to return to the headset microphone, select that microphone. Start recording.
+2. Disconnect the headphones or change the output in Windows. ADsum follows the Windows default output for both recording and live transcription. If the microphone disconnects, ADsum tries another microphone, which may pick up voices in the room.
+3. Reconnect the headphones. ADsum uses them for system audio only when Windows selects them as the output. Check the active device names and meters.
 4. The timer, recording, notes and live session continue. Check the audio around each handoff. Bluetooth can take a moment to switch. ADsum cannot restore words spoken while a device was unavailable. If no device is available, ADsum keeps looking until you stop.
+
+**If a meeting app has its own speaker setting**, it may bypass the Windows default. Choose the system default inside the meeting app or select its specific output in ADsum before recording. Use **Refresh** to list newly connected devices for manual selection. A manual selection stays through **Test audio** and resets to automatic after the recording. If that device disconnects, ADsum tries a backup and retries your selection when it returns.
 
 ## Notes, screenshots and review
 

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ADsum.Desktop"
         xmlns:design="clr-namespace:ADsum.Desktop.Design"
-        Title="ADsum 5.1.2" Width="1220" Height="856" MinWidth="860" MinHeight="570"
+        Title="ADsum 5.2.0" Width="1220" Height="856" MinWidth="860" MinHeight="570"
         WindowStartupLocation="CenterScreen" Background="{StaticResource AppBackgroundBrush}"
         FontFamily="{StaticResource BrandFont}" Foreground="{StaticResource TextBrush}" FontSize="14"
         TextOptions.TextRenderingMode="Grayscale" UseLayoutRounding="True" FocusVisualStyle="{x:Null}">
@@ -698,7 +698,7 @@
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Text="ADsum" FontSize="23" FontWeight="Bold" VerticalAlignment="Center" Margin="11,0,0,0" />
-                <TextBlock VerticalAlignment="Center" Text="5.1.2" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
+                <TextBlock VerticalAlignment="Center" Text="5.2.0" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
             </StackPanel>
             <StackPanel x:Name="StatusPanel" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
                 <Ellipse x:Name="StateDot" Height="8" Width="8" Fill="{StaticResource SuccessBrush}" />

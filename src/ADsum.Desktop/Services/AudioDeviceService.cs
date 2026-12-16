@@ -4,6 +4,13 @@ namespace ADsum.Desktop.Services;
 
 public sealed class AudioDeviceService
 {
+    // An empty ID resolves at capture time, never to the device seen at launch.
+    internal const string FollowWindows = "";
+    internal static IReadOnlyList<AudioDeviceInfo> OutputChoices(IReadOnlyList<AudioDeviceInfo> devices) =>
+        [new(FollowWindows, "Automatic (follow Windows)", true, null),
+         .. devices.Select(d => d with { IsDefault = false,
+             Name = d.Name.EndsWith(" (default)", StringComparison.Ordinal) ? d.Name[..^10] : d.Name })];
+
     public IReadOnlyList<AudioDeviceInfo> GetMicrophones() => GetDevices(DataFlow.Capture);
 
     public IReadOnlyList<AudioDeviceInfo> GetRenderDevices() => GetDevices(DataFlow.Render);

@@ -2,22 +2,22 @@
 
 ADsum records your microphone and the sound you hear on Windows. You can follow live captions, keep timestamped notes, review speakers alongside the audio and create meeting minutes. The repository also contains a separate Python recorder and CLI.
 
-## ADsum 5.1.2 for Windows
+## ADsum 5.2.0 for Windows
 
-[Download for Windows x64](https://github.com/AntonioDomenech/ADsum/releases/download/v5.1.2/ADsum-v5.1.2-windows-x64.zip) · [SHA-256](https://github.com/AntonioDomenech/ADsum/releases/download/v5.1.2/ADsum-v5.1.2-windows-x64.zip.sha256) · [Previous stable release (4.1.0)](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0)
+[Download for Windows x64](https://github.com/AntonioDomenech/ADsum/releases/download/v5.2.0/ADsum-v5.2.0-windows-x64.zip) · [SHA-256](https://github.com/AntonioDomenech/ADsum/releases/download/v5.2.0/ADsum-v5.2.0-windows-x64.zip.sha256) · [Previous stable release (5.1.2)](https://github.com/AntonioDomenech/ADsum/releases/tag/v5.1.2)
 
-**Fixed in 5.1.2** · You can switch between ADsum 5 and the read-only 4.1 library without a dropdown tooltip closing the app. Existing transcripts stay in place.
+**New in 5.2.0** · **System audio → Automatic (follow Windows)** checks your Windows output when you start recording and follows changes during the meeting. You can connect headphones after opening ADsum or switch to speakers while the headphones stay connected.
 
 **New in 5.1** · Switch from a headset to the laptop and back during one recording. Add speaker labels locally to live text without another transcription.
 
-Extract the ZIP into a new location. Open **ADsum-5.1.2 → ADsum5.exe**. The Windows x64 runtime is included. This unsigned release uses the ADsum 5 profile at `%LOCALAPPDATA%\ADsum5`. Let any previous 5.x version finish saving, then close it before starting 5.1.2. Your 5.x settings and recordings carry over. The 4.1 profile stays separate.
+Extract the ZIP into a new location. Open **ADsum-5.2.0 → ADsum5.exe**. The Windows x64 runtime is included. This unsigned release uses the ADsum 5 profile at `%LOCALAPPDATA%\ADsum5`. Let any previous 5.x version finish saving, then close it before starting 5.2.0. Your 5.x settings and recordings carry over. The 4.1 profile stays separate.
 
-1. Choose both devices on **Record**. Select the headset microphone if you want ADsum to return to it after a disconnect. Run **Test audio** before a call. Leave live off for a local test.
+1. On **Record**, leave system audio on **Automatic (follow Windows)**. Select the headset microphone if you want ADsum to return to it after a disconnect. Run **Test audio** before a call. Leave live off for a local test.
 2. Select **Start recording**. Add personal notes, screenshots or attachments. If live transcription is enabled, choose **Pop out** for adjustable captions.
 3. **Stop recording** saves a WAV and any live draft. ADsum makes an MP3 in the background. With live text, **Diarize only** is the default in Record and Library. It runs Pyannote locally on the recording, retains the words and saves a separate labeled copy. Without a draft, choose a model and **Transcribe**. Search with **Ctrl+F**, play from a timestamp or generate minutes.
 4. Open **Library → ADsum 4.1 · read-only** to review earlier meetings in place. **General** can load spelling terms for review or copy a saved key on request. No original audio is migrated.
 
-When a selected endpoint disappears, ADsum can use another available microphone or output, including the built-in mic. It retries the selected headset when it returns. Watch both meters. Sounds during a hardware handoff may be missing. This also applies when live audio is streaming.
+If your meeting app sends sound to a different device from the Windows default, select that device in ADsum for this meeting. Automatic mode returns after recording. The microphone can switch to a backup and reconnect independently. Watch both meters. A switch may leave a short gap in the recording and live captions.
 
 Minimizing is fine. Keep Windows awake while recording. A long pause or disconnected device can leave gaps. If you see an interruption warning, check the two meters and play the saved file.
 
@@ -45,7 +45,7 @@ Build and verify a release with PowerShell.
 
 ```powershell
 .\scripts\build_windows.ps1
-Get-FileHash .\dist\ADsum-v5.1.2-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\dist\ADsum-v5.2.0-windows-x64.zip -Algorithm SHA256
 ```
 
 The build produces the ZIP and its `.sha256` file in `dist`. It validates the app version and an explicit list of allowed files. The archive includes a versioned top-level directory, the executable, local runtime setup files, the user guide, copy script and licenses. Downloaded models, credentials and meeting files are excluded.
