@@ -79,6 +79,11 @@ internal static class VisualChecks
             using var wave = new WaveFileWriter(Path.Combine(folder, "recording.wav"), new WaveFormat(16000, 16, 1));
             wave.Write(new byte[32000 * 35], 0, 32000 * 35);
         }
+        var interrupted = Path.Combine(library, "20261213-0930-design-review");
+        MeetingArtifactStore.TryRecordWarning(interrupted, "Recording interrupted. Some audio may be missing.");
+        var archived = Directory.CreateDirectory(Path.Combine(old, "20261201-0930-studio-brief")).FullName;
+        File.Copy(Path.Combine(meeting, "recording.wav"), Path.Combine(archived, "recording.wav"));
+        File.WriteAllText(Path.Combine(archived, "transcription-local-whisper-pyannote-brief.md"), transcript);
         var previous = Directory.CreateDirectory(Path.Combine(old, "20260101-0900-synthetic-archive")).FullName;
         var note = Path.Combine(previous, "transcription.md");
         File.WriteAllText(note, new string('a', 150000) + "\n2:01 - 2:05  Speaker A: Needle beyond the first page.");
@@ -88,7 +93,7 @@ internal static class VisualChecks
         File.SetLastWriteTimeUtc(Path.Combine(meeting, "transcription-live-draft.md"), DateTime.UtcNow.AddMinutes(-3));
         var origin = new DateTimeOffset(2026, 12, 14, 10, 30, 0, TimeSpan.Zero);
         foreach (var (time, text) in new[] { (3, "Compare the swatches by the window."), (12, "Confirm delivery on Thursday afternoon."),
-            (24, "Reserve the courtyard for Friday and check the weather forecast the day before.") })
+            (14, "Confirm studio access on Friday and check the weather forecast the day before.") })
             SessionCaptureStore.SaveNote(meeting, SessionCapture.Create(text, TimeSpan.FromSeconds(time)) with { CreatedAt = origin.AddSeconds(time) });
         var settings = new SettingsStore(Path.Combine(root, "settings.json"));
         var ephemeral = Guid.NewGuid().ToString("N");
@@ -168,6 +173,20 @@ internal static class VisualChecks
         if (w.LibraryTurns.Visibility != Visibility.Visible || w.LibraryTurns.Items.Count != 4)
             throw new Exception("Speaker transcript view missing.");
         await Shot("Library");
+        async Task SelectMeeting(string path)
+        {
+            w.LibraryList.SelectedItem = w.LibraryList.Items.Cast<MeetingLibraryItem>()
+                .Single(item => item.DirectoryPath == path);
+            await WaitForPreview();
+        }
+        await SelectMeeting(interrupted);
+        if (!w.LibraryDetailsText.Text.Contains("Recording interrupted", StringComparison.Ordinal))
+            throw new Exception("Missing warning for an interrupted meeting.");
+        await Shot("Interrupted");
+        await SelectMeeting(meeting);
+        if (w.LibraryDetailsText.Text.Contains("Recording interrupted", StringComparison.Ordinal))
+            throw new Exception("An interruption warning carried over to a different recording.");
+        await w.Dispatcher.InvokeAsync(w.UpdateLayout, DispatcherPriority.ApplicationIdle);
         if (checkPlayback)
         {
             // The test WAV above contains only zeros. Never touch system volume.
@@ -265,9 +284,12 @@ internal static class VisualChecks
         w.MainTabs.SelectedIndex = 1;
         w.LibrarySource.SelectedIndex = 1;
         await WaitForPreview();
+        await SelectMeeting(archived);
         if (w.LibraryDeleteButton.IsEnabled || w.LibraryTranscribeButton.IsEnabled || w.LibraryCreateNotesButton.IsEnabled ||
             w.LibraryContinueNotesButton.IsEnabled || w.ReadOnlyBanner.Visibility != Visibility.Visible)
             throw new Exception("Earlier meeting is writable.");
+        await Shot("Read-only");
+        await SelectMeeting(previous);
         w.LibraryFind.Query.Text = "needle";
         await Task.Delay(60);
         if (!w.LibraryTranscriptBox.SelectedText.Equals("Needle", StringComparison.Ordinal)) throw new Exception("Long transcript search failed.");
@@ -308,8 +330,13 @@ internal static class VisualChecks
         w.LiveEmpty.Visibility = Visibility.Collapsed;
         w.LiveList.Visibility = w.CopyLiveButton.Visibility = Visibility.Visible;
         var lines = (ObservableCollection<LiveLine>)Field("_liveLines").GetValue(w)!;
-        foreach (var text in transcript.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            lines.Add(new LiveLine(TimeSpan.FromSeconds(lines.Count * 9), text[(text.IndexOf(": ", StringComparison.Ordinal) + 2)..], lines.Count != 3));
+        foreach (var text in transcript.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var start = TimeSpan.ParseExact(text[..text.IndexOf(' ')], @"m\:ss", System.Globalization.CultureInfo.InvariantCulture);
+            lines.Add(new LiveLine(start, text[(text.IndexOf(": ", StringComparison.Ordinal) + 2)..], lines.Count != 3));
+        }
+        if (lines.Count != 4 || lines[^1].Offset != TimeSpan.FromSeconds(28) || lines.Any(line => string.IsNullOrWhiteSpace(line.Text)))
+            throw new Exception("Live examples no longer match their audio.");
         var random = new Random(7);
         for (var i = 0; i < 160; i++) w.Signal.Push((.07 + .8 * Math.Pow(Math.Sin(i / 10.0), 2)) * (.15 + random.NextDouble() * .85));
         await Shot("Recording");
