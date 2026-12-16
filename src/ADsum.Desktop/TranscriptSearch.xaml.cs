@@ -39,9 +39,9 @@ public partial class TranscriptSearch : UserControl
 
     // Reformat only complete, timestamped lines. Keep provider warnings
     // and partial drafts exactly as supplied in the selectable text reader.
-    [GeneratedRegex(@"^\[(?<from>\d{1,3}:\d\d:\d\d)\] +(?<text>.+)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\[(?<from>\d{1,3}:\d\d:\d\d)(?:\.\d{3} - \d{1,3}:\d\d:\d\d\.\d{3})?\] +(?<text>.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex LiveLine();
-    [GeneratedRegex(@"^(?<from>\d{1,3}:\d\d(?::\d\d)?) - (?<to>\d{1,3}:\d\d(?::\d\d)?) +(?<label>Speaker [A-Z]{1,5}): +(?<text>.+)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<from>\d{1,3}:\d\d(?::\d\d)?) - (?<to>\d{1,3}:\d\d(?::\d\d)?) +(?<label>Speaker [A-Z]{1,5}|Unclear): +(?<text>.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex SpeakerLine();
 
     private static IReadOnlyList<Turn> ParseTurns(string text)
@@ -68,7 +68,7 @@ public partial class TranscriptSearch : UserControl
                 if (turns.Count > 0 && seconds < turns[^1].Seconds) return [];
                 var speaker = match.Groups["label"].Value;
                 var range = speaker.Length == 0 ? at : at + " – " + match.Groups["to"].Value;
-                var brush = speaker.Length == 0 ? Palette[0] : Palette[(speaker[^1] - 'A') % Palette.Length];
+                var brush = speaker == "Unclear" ? Brushes.DimGray : speaker.Length == 0 ? Palette[0] : Palette[(speaker[^1] - 'A') % Palette.Length];
                 turns.Add(new Turn(start, seconds, at, range, speaker, match.Groups["text"].Value, brush));
             }
             start = end + 1;

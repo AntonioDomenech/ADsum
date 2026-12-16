@@ -23,6 +23,13 @@ public static class TranscriptionModelCatalog
     public const string HybridId = "hybrid-local-speakers";
     public const string LegacyId = "legacy";
     public const string LiveDraftId = "live-draft";
+    public const string LiveSpeakersId = "live-speakers";
+
+    // A contextual action, never a global transcription model.
+    public static TranscriptionModelOption LiveSpeakers { get; } = new(
+        LiveSpeakersId, "Use live transcript",
+        "Adds speaker labels on this PC. Keeps the live words. No new API charge.",
+        IncludesSpeakerDiarization: true, RequiresOpenAiKey: false, SupportsGeneralTerms: false);
 
     public static IReadOnlyList<TranscriptionModelOption> All { get; } =
     [
@@ -56,6 +63,8 @@ public static class TranscriptionModelCatalog
             SupportsGeneralTerms: true)
     ];
 
+    public static IReadOnlyList<TranscriptionModelOption> WithLiveDraft { get; } = [LiveSpeakers, .. All];
+
     public static TranscriptionModelOption Default => All[0];
 
     public static TranscriptionModelOption Resolve(string? id) =>
@@ -68,6 +77,7 @@ public static class TranscriptionModelCatalog
         GptTranscribeId => Resolve(GptTranscribeId).DisplayName,
         HybridId => Resolve(HybridId).DisplayName,
         LiveDraftId => "OpenAI live draft",
+        LiveSpeakersId => "Live transcript · local speakers",
         LegacyId => "Legacy / previous ADsum",
         _ => "Unknown transcription model"
     };

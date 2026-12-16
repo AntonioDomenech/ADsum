@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private RecorderPhase _phase;
     private bool _ready;
     private bool _refreshingDevices;
+    private string? _routeMessage;
     private bool _compressionMigrationActive;
     private bool _closeAfterSave;
     private bool _closed;
@@ -215,6 +216,7 @@ public partial class MainWindow : Window
         var previousEditor = _editor?.SessionDirectory;
         _editor?.SetSession(null);
         _phase = test ? RecorderPhase.Testing : RecorderPhase.Starting;
+        _routeMessage = null;
         DeviceStatus.Text = "";
         UpdateUiState();
         var feed = stream ? new LiveAudioFeed() : null;
@@ -316,8 +318,8 @@ public partial class MainWindow : Window
                     recording = await Task.Run(() => MeetingArtifactStore.SaveLiveDraft(original, draft, canRename));
                     MoveCaptureSession(original.SessionDirectory, recording.SessionDirectory);
                     message = draft.IsPartial
-                        ? "Partial live draft saved. Transcribe the audio for a complete version."
-                        : "Live draft saved without speaker labels";
+                        ? "Partial draft saved. Diarize only labels the available words."
+                        : "Live draft saved. Choose Diarize only to label speakers.";
                 }
                 catch (Exception ex)
                 {
@@ -378,6 +380,8 @@ public partial class MainWindow : Window
         Signal.Reset();
         _recordingResources.EndRecording();
         _phase = RecorderPhase.Idle;
+        if (_routeMessage is not null && DeviceStatus.Text == _routeMessage) DeviceStatus.Text = "";
+        if (_routeMessage is not null && !_closeAfterSave) _ = RefreshDevicesAsync();
     }
 
     private void SetDisplayCadence()
@@ -417,15 +421,29 @@ public partial class MainWindow : Window
                 _displayedSecond = second;
                 ElapsedText.Text = FormatTime(elapsed);
             }
-            if (_recorder.CaptureWarning is { } warning && DeviceStatus.Text != warning)
+            DisplayDevice(ActiveMicText, "Microphone", _recorder.ActiveMicrophone);
+            DisplayDevice(ActiveOutputText, "System audio", _recorder.ActiveOutput);
+            var warning = _recorder.CaptureWarning;
+            if (warning != _routeMessage)
             {
-                DeviceStatus.Text = warning;
+                if (warning is not null || DeviceStatus.Text == _routeMessage)
+                    DeviceStatus.Text = warning ?? "";
+                _routeMessage = warning;
             }
         }
         if (_live is not null && (RecorderVisible || _captions is not null))
         {
             RefreshLiveText();
         }
+    }
+
+    private static void DisplayDevice(TextBlock label, string kind, AudioDeviceInfo? device)
+    {
+        var name = device?.Name ?? "Reconnecting…";
+        if (label.Tag is string previous && previous == name) return;
+        label.Tag = name;
+        label.Text = name;
+        label.ToolTip = $"{kind} · {name}";
     }
 
     private static string FormatTime(TimeSpan time) => $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
@@ -536,7 +554,9 @@ public partial class MainWindow : Window
         var result = _lastResult;
         var busy = _deleting is not null || IsEditingBusy || _compressionMigrationActive ||
             result is not null && _meetingJobs.ContainsKey(result.SessionDirectory);
-        TranscribeButton.IsEnabled = !busy && result?.MixedPath is not null;
+        ConfigureProcessing(RecordModelCombo, result?.LiveDraftPath);
+        TranscribeButton.IsEnabled = !busy && (result?.MixedPath is not null ||
+            (result?.CompressedPath is not null && RecordModelCombo.SelectedItem is TranscriptionModelOption { Id: TranscriptionModelCatalog.LiveSpeakersId }));
         CreateNotesButton.IsEnabled = !busy && result?.TranscriptPath is not null;
         OpenFolderButton.IsEnabled = result is not null;
         OpenRecordingButton.IsEnabled = idle && !busy && result?.MixedPath is not null;

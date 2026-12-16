@@ -4,7 +4,7 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$Version = "5.0.0"
+$Version = "5.1.0"
 $Root = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
 $ProjectPath = Join-Path $Root "src\ADsum.Desktop\ADsum.Desktop.csproj"
 $PyprojectPath = Join-Path $Root "pyproject.toml"

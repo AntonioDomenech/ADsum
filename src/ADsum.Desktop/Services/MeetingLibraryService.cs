@@ -154,7 +154,7 @@ public sealed partial class MeetingLibraryService
         {
             return TranscriptionModelCatalog.LiveDraftId;
         }
-        foreach (var model in TranscriptionModelCatalog.All)
+        foreach (var model in TranscriptionModelCatalog.WithLiveDraft)
         {
             if (fileName.StartsWith($"transcription-{model.Id}-", StringComparison.OrdinalIgnoreCase))
             {

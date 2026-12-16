@@ -263,6 +263,9 @@ def _clean_hotwords(items: Iterable[str]) -> list[str]:
 
 
 def normalize_request(payload: Mapping[str, Any]) -> dict[str, Any]:
+    speakers_only = payload.get("speakersOnly", False)
+    if not isinstance(speakers_only, bool):
+        raise WorkerError("invalid_request", "speakersOnly must be true or false.")
     protocol = payload.get("protocolVersion", PROTOCOL_VERSION)
     if protocol != PROTOCOL_VERSION:
         raise WorkerError(
@@ -323,7 +326,7 @@ def normalize_request(payload: Mapping[str, Any]) -> dict[str, Any]:
         "ADSUM_LOCAL_SPEECH_MOCK_INFERENCE"
     )
 
-    batch_value = payload.get(
+    batch_value = DEFAULT_BATCH_SIZE if speakers_only else payload.get(
         "batchSize",
         os.environ.get("ADSUM_LOCAL_SPEECH_BATCH_SIZE", DEFAULT_BATCH_SIZE),
     )
@@ -349,7 +352,7 @@ def normalize_request(payload: Mapping[str, Any]) -> dict[str, Any]:
     if not compute_type:
         raise WorkerError("invalid_compute_type", "computeType cannot be empty.")
 
-    if payload.get("wordTimestamps", True) is not True:
+    if not speakers_only and payload.get("wordTimestamps", True) is not True:
         raise WorkerError(
             "word_timestamps_required",
             "wordTimestamps must remain true because speaker assignment happens per word.",
@@ -371,6 +374,7 @@ def normalize_request(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     return {
         "protocolVersion": PROTOCOL_VERSION,
+        "speakersOnly": speakers_only,
         "requestId": request_id,
         "audioPath": audio_path,
         "outputPath": output_path,
@@ -379,7 +383,7 @@ def normalize_request(payload: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "language": language,
         "hotwords": _clean_hotwords(hotwords_value),
-        "asrModelPath": (
+        "asrModelPath": None if speakers_only else (
             Path(str(asr_model_value)).expanduser().resolve()
             if asr_model_value
             else default_asr_model_path()
@@ -936,7 +940,7 @@ class PyannoteDiarizationEngine:
             if _is_cuda_out_of_memory(exc):
                 raise WorkerError(
                     "cuda_out_of_memory",
-                    "Community-1 could not fit in GPU memory after ASR was unloaded.",
+                    "Community-1 could not fit in GPU memory.",
                     retryable=True,
                     exit_code=23,
                 ) from exc
@@ -1322,6 +1326,79 @@ def _preflight_model_paths(request: Mapping[str, Any], *, require_asr: bool) -> 
         )
 
 
+def _speaker_pass(
+    request: Mapping[str, Any], wav_info: WavInfo, reporter: ProgressReporter
+) -> tuple[dict[str, Any], float, float]:
+    diarization_engine: MockDiarizationEngine | PyannoteDiarizationEngine
+    diarization_engine = (
+        MockDiarizationEngine(request, wav_info)
+        if request["mockEnabled"]
+        else PyannoteDiarizationEngine(request)
+    )
+    diarization_load_started = time.monotonic()
+    reporter.progress(
+        "loading_diarization_model",
+        0.1 if request["speakersOnly"] else 0.62,
+        stage_started=diarization_load_started,
+    )
+    diarization_engine.load()
+    diarization_load_seconds = time.monotonic() - diarization_load_started
+
+    diarization_started = time.monotonic()
+    reporter.progress(
+        "diarizing_audio",
+        0.25 if request["speakersOnly"] else 0.68,
+        stage_started=diarization_started,
+    )
+    try:
+        diarization_raw = diarization_engine.diarize()
+        diarization_seconds = time.monotonic() - diarization_started
+    finally:
+        diarization_engine.unload()
+
+    return diarization_raw, diarization_load_seconds, diarization_seconds
+
+
+def _speakers_only(
+    request: Mapping[str, Any], wav_info: WavInfo, reporter: ProgressReporter, emit: EventSink
+) -> dict[str, Any]:
+    """Return voice intervals only. Never read or generate words or ASR checkpoints."""
+    if not request["mockEnabled"]:
+        _preflight_model_paths(request, require_asr=False)
+    raw, load_seconds, diarization_seconds = _speaker_pass(request, wav_info, reporter)
+    exclusive, regular, mapping = _canonicalize_turns(
+        _normalize_raw_turns(raw.get("exclusiveTurns") or []),
+        _normalize_raw_turns(raw.get("regularTurns") or []),
+    )
+    if not exclusive:
+        raise WorkerError(
+            "diarization_empty",
+            "No speakers were detected. Your live draft has been kept unchanged.",
+            retryable=True,
+        )
+    duration = wav_info.duration_seconds
+    result = {
+        "schemaVersion": RESULT_SCHEMA_VERSION,
+        "requestId": request["requestId"],
+        "speakersOnly": True,
+        "model": {"id": DIARIZATION_MODEL_ID, "backend": raw["backend"]},
+        "speakerTurns": exclusive,
+        "overlapTurns": _find_overlap_turns(regular),
+        "coverage": {"complete": True, "coveredUntil": duration},
+        "timings": {"loadSeconds": load_seconds, "diarizationSeconds": diarization_seconds},
+    }
+    _atomic_write_json(request["outputPath"], result)
+    reporter.progress("completed", 1.0, eta_seconds=0.0)
+    emit({
+        "type": "completed",
+        "requestId": request["requestId"],
+        "resultPath": str(request["outputPath"]),
+        "speakerCount": len(mapping),
+        "segmentCount": len(exclusive),
+    })
+    return result
+
+
 def run_request(raw_request: Mapping[str, Any], emit: EventSink = emit_ndjson) -> dict[str, Any]:
     job_started = time.monotonic()
     request = normalize_request(raw_request)
@@ -1335,7 +1412,7 @@ def run_request(raw_request: Mapping[str, Any], emit: EventSink = emit_ndjson) -
         {
             "type": "started",
             "requestId": request_id,
-            "modelRevision": "large-v3-turbo",
+            "modelRevision": "community-1" if request["speakersOnly"] else "large-v3-turbo",
             "postRecording": True,
         }
     )
@@ -1343,6 +1420,8 @@ def run_request(raw_request: Mapping[str, Any], emit: EventSink = emit_ndjson) -
     inspect_started = time.monotonic()
     reporter.progress("inspecting_audio", 0.01, stage_started=inspect_started)
     wav_info = inspect_wav(request["audioPath"])
+    if request["speakersOnly"]:
+        return _speakers_only(request, wav_info, reporter, emit)
     audio_sha256 = sha256_file(request["audioPath"])
     inspect_seconds = time.monotonic() - inspect_started
 
@@ -1444,32 +1523,9 @@ def run_request(raw_request: Mapping[str, Any], emit: EventSink = emit_ndjson) -
         resumed=asr_resumed,
     )
 
-    diarization_engine: MockDiarizationEngine | PyannoteDiarizationEngine
-    diarization_engine = (
-        MockDiarizationEngine(request, wav_info)
-        if request["mockEnabled"]
-        else PyannoteDiarizationEngine(request)
+    diarization_raw, diarization_load_seconds, diarization_seconds = _speaker_pass(
+        request, wav_info, reporter
     )
-    diarization_load_started = time.monotonic()
-    reporter.progress(
-        "loading_diarization_model",
-        0.62,
-        stage_started=diarization_load_started,
-    )
-    diarization_engine.load()
-    diarization_load_seconds = time.monotonic() - diarization_load_started
-
-    diarization_started = time.monotonic()
-    reporter.progress(
-        "diarizing_audio",
-        0.68,
-        stage_started=diarization_started,
-    )
-    try:
-        diarization_raw = diarization_engine.diarize()
-        diarization_seconds = time.monotonic() - diarization_started
-    finally:
-        diarization_engine.unload()
 
     merge_started = time.monotonic()
     reporter.progress("merging_speakers", 0.90, stage_started=merge_started)
@@ -1630,6 +1686,7 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         "--request-file",
         help="Path to a UTF-8 JSON request. Reads stdin when omitted.",
     )
+    parser.add_argument("--speakers-only", action="store_true", help="Require a speaker-only request.")
     return parser
 
 
@@ -1639,6 +1696,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         raw_request = load_request(args.request_file)
         request_id = str(raw_request.get("requestId") or "") or None
+        if args.speakers_only and raw_request.get("speakersOnly") is not True:
+            raise WorkerError("invalid_request", "This job requires speakersOnly=true.")
         run_request(raw_request)
         return 0
     except WorkerError as exc:

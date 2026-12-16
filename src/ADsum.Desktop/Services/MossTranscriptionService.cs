@@ -54,7 +54,30 @@ public sealed class MossTranscriptionService : IDisposable
         string audioPath, IProgress<string>? progress, CancellationToken cancellationToken,
         string? diagnosticsPath, IReadOnlyList<string>? generalTerms)
     {
+        var result = await ProcessAsync(audioPath, progress, cancellationToken, diagnosticsPath,
+            generalTerms, speakersOnly: false).ConfigureAwait(false);
+        return result.Segments.Select(segment => new DiarizedTextSegment(
+            TimeSpan.FromSeconds(segment.Start), TimeSpan.FromSeconds(segment.End),
+            segment.Speaker, segment.Text.Trim())).ToList();
+    }
+
+    internal async Task<SpeakerTimeline> DiarizeOnlyAsync(string audioPath, IProgress<string>? progress,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await ProcessAsync(audioPath, progress, cancellationToken, null, null,
+            speakersOnly: true).ConfigureAwait(false);
+        if (!result.SpeakersOnly || result.Coverage is not { Complete: true, CoveredUntil: > 0 } coverage ||
+            result.SpeakerTurns.Count == 0)
+            throw new InvalidDataException("No speaker timeline was returned. Your live draft is unchanged.");
+        return new SpeakerTimeline(coverage.CoveredUntil, result.SpeakerTurns, result.OverlapTurns);
+    }
+
+    private async Task<LocalSpeechWorkerResult> ProcessAsync(
+        string audioPath, IProgress<string>? progress, CancellationToken cancellationToken,
+        string? diagnosticsPath, IReadOnlyList<string>? generalTerms, bool speakersOnly)
+    {
         ThrowIfDisposed();
+        if (speakersOnly && progress is not null) progress = new SpeakerProgress(progress);
         if (!File.Exists(audioPath))
         {
             throw new FileNotFoundException("Audio file was not found.", audioPath);
@@ -64,24 +87,18 @@ public sealed class MossTranscriptionService : IDisposable
         var requestId = Guid.NewGuid().ToString("N");
         var jobDirectory = Path.Combine(AppPaths.Temporary, "LocalSpeech", requestId);
         var outputPath = Path.Combine(jobDirectory, "result.json");
-        var checkpointDirectory = CheckpointDirectoryFor(fullAudioPath);
-        Directory.CreateDirectory(jobDirectory);
-        Directory.CreateDirectory(checkpointDirectory);
-        var workerAudioPath = PrepareWorkerAudio(fullAudioPath, jobDirectory, progress);
-
-        var request = BuildRequest(
-            requestId,
-            workerAudioPath,
-            outputPath,
-            checkpointDirectory,
-            generalTerms);
-        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken,
-            _shutdown.Token);
-
+        var checkpointDirectory = speakersOnly ? jobDirectory : CheckpointDirectoryFor(fullAudioPath);
         var completed = false;
         try
         {
+            Directory.CreateDirectory(jobDirectory);
+            if (!speakersOnly) Directory.CreateDirectory(checkpointDirectory);
+            var workerAudioPath = PrepareWorkerAudio(fullAudioPath, jobDirectory, progress);
+            var request = BuildRequest(requestId, workerAudioPath, outputPath, checkpointDirectory,
+                generalTerms, speakersOnly);
+            using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, _shutdown.Token);
+
             while (true)
             {
                 linkedCancellation.Token.ThrowIfCancellationRequested();
@@ -113,7 +130,8 @@ public sealed class MossTranscriptionService : IDisposable
 
                 if (wasPreempted)
                 {
-                    progress?.Report("Local transcription paused so recording has full computer power; completed work is saved");
+                    progress?.Report(speakersOnly ? "Speaker labeling paused for recording" :
+                        "Local transcription paused for recording. Completed work is saved.");
                     await _resourceCoordinator
                         .WaitForRecordingToEndAsync(linkedCancellation.Token)
                         .ConfigureAwait(false);
@@ -132,16 +150,14 @@ public sealed class MossTranscriptionService : IDisposable
                     CopyDiagnostics(workerResultPath, diagnosticsPath);
                 }
                 completed = true;
-                progress?.Report("Formatting transcript");
-                return result.Segments.Select(segment => new DiarizedTextSegment(
-                    TimeSpan.FromSeconds(segment.Start), TimeSpan.FromSeconds(segment.End),
-                    segment.Speaker, segment.Text.Trim())).ToList();
+                progress?.Report(speakersOnly ? "Matching speakers to live text" : "Formatting transcript");
+                return result;
             }
         }
         finally
         {
             TryDeleteDirectory(jobDirectory);
-            if (completed)
+            if (completed && !speakersOnly)
             {
                 TryDeleteDirectory(checkpointDirectory);
             }
@@ -205,7 +221,7 @@ public sealed class MossTranscriptionService : IDisposable
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var pythonPath = ResolvePythonPath();
+        var pythonPath = ResolvePythonPath(request.SpeakersOnly);
         var workerPath = ResolveWorkerPath();
         var startInfo = new ProcessStartInfo
         {
@@ -219,9 +235,12 @@ public sealed class MossTranscriptionService : IDisposable
             WindowStyle = ProcessWindowStyle.Hidden
         };
         startInfo.ArgumentList.Add(workerPath);
+        // Older workers must fail closed instead of silently running Whisper.
+        if (request.SpeakersOnly) startInfo.ArgumentList.Add("--speakers-only");
         // The Windows venv launcher can put Python in a separate job before
         // ADsum can contain it. Start CPython with the same venv identity.
-        if (Setting("ADSUM_LOCAL_SPEECH_PYTHON", "ADSUM_MOSS_PYTHON") is null)
+        if (Path.GetFileName(pythonPath).Equals("python.exe", StringComparison.OrdinalIgnoreCase) &&
+            Path.GetFileName(Path.GetDirectoryName(pythonPath))?.Equals("Scripts", StringComparison.OrdinalIgnoreCase) == true)
         {
             var configPath = Path.Combine(Path.GetDirectoryName(pythonPath)!, "..", "pyvenv.cfg");
             if (File.Exists(configPath))
@@ -245,6 +264,7 @@ public sealed class MossTranscriptionService : IDisposable
         // Even when reusing installed model files, never write inside the old environment.
         startInfo.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
         startInfo.Environment["HF_HUB_OFFLINE"] = "1";
+        startInfo.Environment["HF_HUB_DISABLE_TELEMETRY"] = "1";
         startInfo.Environment["HF_HOME"] = Path.Combine(AppPaths.SpeechRuntime, "Cache", "HuggingFace");
         startInfo.Environment["TORCH_HOME"] = Path.Combine(AppPaths.SpeechRuntime, "Cache", "Torch");
         startInfo.Environment["PYANNOTE_METRICS_ENABLED"] = "0";
@@ -638,9 +658,10 @@ public sealed class MossTranscriptionService : IDisposable
         string audioPath,
         string outputPath,
         string checkpointDirectory,
-        IReadOnlyList<string>? generalTerms)
+        IReadOnlyList<string>? generalTerms,
+        bool speakersOnly)
     {
-        var batchSize = ReadIntegerSetting(
+        var batchSize = speakersOnly ? DefaultBatchSize : ReadIntegerSetting(
             "ADSUM_LOCAL_SPEECH_BATCH_SIZE",
             DefaultBatchSize,
             minimum: 2,
@@ -657,25 +678,26 @@ public sealed class MossTranscriptionService : IDisposable
             AudioPath: audioPath,
             OutputPath: outputPath,
             CheckpointDirectory: checkpointDirectory,
-            Language: LocalSpeechLanguage(),
-            Hotwords: MergeHotwords(LocalSpeechHotwords(), generalTerms),
-            AsrModelPath: ResolveModelPath(
+            Language: speakersOnly ? "auto" : LocalSpeechLanguage(),
+            Hotwords: speakersOnly ? [] : MergeHotwords(LocalSpeechHotwords(), generalTerms),
+            AsrModelPath: speakersOnly ? null : ResolveModelPath(
                 "ADSUM_LOCAL_SPEECH_ASR_MODEL",
                 Path.Combine("Models", "FasterWhisper", "large-v3-turbo")),
             DiarizationModelPath: ResolveModelPath(
                 "ADSUM_LOCAL_SPEECH_DIARIZATION_MODEL",
-                Path.Combine("Models", "Pyannote", "speaker-diarization-community-1")),
+                Path.Combine("Models", "Pyannote", "speaker-diarization-community-1"), speakersOnly),
             MockInference: ReadBooleanSetting(
                 false,
                 "ADSUM_LOCAL_SPEECH_MOCK_INFERENCE",
                 "ADSUM_MOSS_MOCK_INFERENCE") ? true : null,
             BatchSize: batchSize,
-            Device: LocalSpeechDevice(),
-            ComputeType: LocalSpeechComputeType(),
-            VadFilter: ReadBooleanSetting(true, "ADSUM_LOCAL_SPEECH_VAD_FILTER"),
-            WordTimestamps: true,
+            Device: speakersOnly && Setting("ADSUM_LOCAL_SPEECH_DEVICE") is null ? "auto" : LocalSpeechDevice(),
+            ComputeType: speakersOnly ? "auto" : LocalSpeechComputeType(),
+            VadFilter: !speakersOnly && ReadBooleanSetting(true, "ADSUM_LOCAL_SPEECH_VAD_FILTER"),
+            WordTimestamps: !speakersOnly,
             RecordingComplete: true,
-            Resume: true);
+            Resume: !speakersOnly,
+            SpeakersOnly: speakersOnly);
     }
 
     private static IReadOnlyList<string> MergeHotwords(
@@ -690,11 +712,11 @@ public sealed class MossTranscriptionService : IDisposable
             .ToList();
     }
 
-    private static string ResolvePythonPath()
+    private static string ResolvePythonPath(bool speakersOnly)
     {
         var configured = Setting("ADSUM_LOCAL_SPEECH_PYTHON", "ADSUM_MOSS_PYTHON");
         var path = configured ?? Path.Combine(
-            AppPaths.SpeechAssets,
+            AppPaths.SpeechAssetsFor(speakersOnly),
             ".venv",
             "Scripts",
             "python.exe");
@@ -733,7 +755,7 @@ public sealed class MossTranscriptionService : IDisposable
         return path;
     }
 
-    private static string? ResolveModelPath(string settingName, string relativeDefaultPath)
+    private static string? ResolveModelPath(string settingName, string relativeDefaultPath, bool speakersOnly = false)
     {
         var configured = Setting(settingName);
         if (configured is not null)
@@ -748,7 +770,7 @@ public sealed class MossTranscriptionService : IDisposable
         }
 
         var localSnapshot = Path.Combine(
-            AppPaths.SpeechAssets,
+            AppPaths.SpeechAssetsFor(speakersOnly),
             relativeDefaultPath);
         return Directory.Exists(localSnapshot) ? localSnapshot : null;
     }
@@ -1165,7 +1187,16 @@ public sealed class MossTranscriptionService : IDisposable
         bool VadFilter,
         bool WordTimestamps,
         bool RecordingComplete,
-        bool Resume);
+        bool Resume,
+        bool SpeakersOnly);
+
+    private sealed class SpeakerProgress(IProgress<string> target) : IProgress<string>
+    {
+        public void Report(string message) => target.Report(message
+            .Replace("Local transcription", "Speaker labeling", StringComparison.Ordinal)
+            .Replace("local transcription", "speaker labeling", StringComparison.Ordinal)
+            .Replace("local speech models", "local speaker model", StringComparison.Ordinal));
+    }
 
     private sealed class WorkerEventState(string defaultResultPath)
     {
@@ -1182,6 +1213,9 @@ public sealed class MossTranscriptionService : IDisposable
 
     private sealed class LocalSpeechWorkerResult
     {
+        public bool SpeakersOnly { get; set; }
+        public List<SpeakerInterval> SpeakerTurns { get; set; } = [];
+        public List<OverlapInterval> OverlapTurns { get; set; } = [];
         public List<LocalSpeechSegment> Segments { get; set; } = new();
 
         public LocalSpeechCoverage? Coverage { get; set; }
@@ -1205,36 +1239,5 @@ public sealed class MossTranscriptionService : IDisposable
         public string Speaker { get; set; } = "";
 
         public string Text { get; set; } = "";
-    }
-
-    private sealed class SpeakerLabeler
-    {
-        private readonly Dictionary<string, string> _labels = new(StringComparer.OrdinalIgnoreCase);
-        private int _nextLabelIndex;
-
-        public string DisplayName(string rawSpeaker)
-        {
-            if (string.IsNullOrWhiteSpace(rawSpeaker)) return "Unassigned";
-            var key = rawSpeaker.Trim();
-            if (!_labels.TryGetValue(key, out var label))
-            {
-                label = $"Speaker {NextLabel()}";
-                _labels[key] = label;
-            }
-            return label;
-        }
-
-        private string NextLabel()
-        {
-            var index = _nextLabelIndex++;
-            var label = new StringBuilder();
-            do
-            {
-                label.Insert(0, (char)('A' + (index % 26)));
-                index = (index / 26) - 1;
-            }
-            while (index >= 0);
-            return label.ToString();
-        }
     }
 }

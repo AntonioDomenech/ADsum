@@ -46,7 +46,7 @@ public static class MeetingArtifactStore
     internal static RecordingResult SaveLiveDraft(RecordingResult result, LiveDraft draft, bool allowRename = true)
     {
         AppPaths.RequireWritable(result.SessionDirectory);
-        var text = draft.ToText();
+        var text = draft.ToText(includeTiming: true);
         if (string.IsNullOrWhiteSpace(text))
         {
             return result;
@@ -63,16 +63,35 @@ public static class MeetingArtifactStore
             .AppendLine("Source: live microphone and system audio. Times are approximate. No speaker labels.")
             .AppendLine(draft.IsPartial
                 ? "Partial draft. Some speech may be missing. Check the saved recording."
-                : "Live draft. Transcribe the saved recording separately for speaker labels.")
+                : "Live draft. Use Diarize only to add speaker labels to these words.")
             .AppendLine().AppendLine("## Transcript").AppendLine();
         var path = Path.Combine(result.SessionDirectory, LiveDraftFileName);
         path = MeetingTextFile.SaveVersion(path, header.AppendLine(text).ToString());
-        result = result with { TranscriptPath = path };
+        result = result with { TranscriptPath = path, LiveDraftPath = path };
         if (name != result.Name)
         {
             result = MoveToTopicDirectory(result, name);
         }
         return RenameRecordingForTopic(result);
+    }
+
+    internal static RecordingResult SaveLiveSpeakers(RecordingResult result, LabeledLiveText labeled)
+    {
+        if (result.LiveDraftPath is null || string.IsNullOrWhiteSpace(labeled.Text))
+            throw new InvalidDataException("A saved live draft with words is required.");
+        AppPaths.RequireWritable(result.SessionDirectory);
+        var markdown = new StringBuilder()
+            .AppendLine($"# Speaker Transcript - {result.Name}")
+            .AppendLine()
+            .AppendLine($"Recorded: {result.StartedAt:yyyy-MM-dd HH:mm}")
+            .AppendLine($"Original words: {Path.GetFileName(result.LiveDraftPath)}")
+            .AppendLine("Speakers: local Pyannote Community-1. No second transcription.")
+            .AppendLine("Speaker boundaries are estimates. Check unclear passages against the audio.");
+        if (labeled.Partial) markdown.AppendLine("Partial draft. Some speech may be missing.");
+        markdown.AppendLine().AppendLine("## Transcript").AppendLine().AppendLine(labeled.Text);
+        var filename = TranscriptFileNameForModel(result.Name, TranscriptionModelCatalog.LiveSpeakersId);
+        var path = MeetingTextFile.SaveVersion(Path.Combine(result.SessionDirectory, filename), markdown.ToString());
+        return result with { TranscriptPath = path };
     }
 
     public static RecordingResult SaveTranscript(RecordingResult result, string transcript, string? generatedTopic = null)
@@ -264,6 +283,8 @@ public static class MeetingArtifactStore
             SystemPath = Repath(result.SystemPath, result.SessionDirectory, target),
             MixedPath = Repath(result.MixedPath, result.SessionDirectory, target),
             TranscriptPath = Repath(result.TranscriptPath, result.SessionDirectory, target),
+            LiveDraftPath = Repath(result.LiveDraftPath, result.SessionDirectory, target),
+            CompressedPath = Repath(result.CompressedPath, result.SessionDirectory, target),
             MinutesPath = Repath(result.MinutesPath, result.SessionDirectory, target),
             Microphone = Repath(result.Microphone, result.SessionDirectory, target),
             System = Repath(result.System, result.SessionDirectory, target),

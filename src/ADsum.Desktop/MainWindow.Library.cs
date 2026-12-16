@@ -293,11 +293,18 @@ public partial class MainWindow
         LibraryOpenRecordingButton.IsEnabled = _phase == RecorderPhase.Idle && !busy && _deleting is null &&
             !_compressionMigrationActive && (item.HasRecording || item.HasCompressedRecording);
         LibraryTurns.Tag = LibraryOpenRecordingButton.IsEnabled;
-        LibraryTranscribeButton.IsEnabled = _ready && !blocked && item.HasRecording;
+        ConfigureProcessing(LibraryModelCombo, LivePath(item, SelectedVersion?.Path));
+        LibraryTranscribeButton.IsEnabled = _ready && !blocked && (item.HasRecording ||
+            (item.HasCompressedRecording && LibraryModelCombo.SelectedItem is TranscriptionModelOption { Id: TranscriptionModelCatalog.LiveSpeakersId }));
         LibraryCreateNotesButton.IsEnabled = _ready && !blocked && SelectedVersion is not null;
         LibraryOpenMinutesButton.IsEnabled = item.HasMinutes;
         LibraryOpenTranscriptButton.IsEnabled = SelectedVersion is not null;
     }
+
+    private static string? LivePath(MeetingLibraryItem item, string? selected) =>
+        item.TranscriptVersions.FirstOrDefault(v => v.ModelId == TranscriptionModelCatalog.LiveDraftId &&
+            SamePath(v.Path, selected))?.Path ??
+        item.TranscriptVersions.FirstOrDefault(v => v.ModelId == TranscriptionModelCatalog.LiveDraftId)?.Path;
 
     private static RecordingResult SourceFor(MeetingLibraryItem item, string? transcriptPath)
     {
@@ -307,7 +314,11 @@ public partial class MainWindow
         var empty = new TrackMetrics(null, TimeSpan.Zero, 0, 0);
         return new RecordingResult(item.Topic, item.DirectoryPath, item.StartedAt ?? item.LastWriteTime, duration,
             null, null, item.RecordingPath, transcriptPath, item.MinutesPath, empty, empty,
-            new TrackMetrics(item.RecordingPath, duration, 0, 0));
+            new TrackMetrics(item.RecordingPath, duration, 0, 0))
+        {
+            LiveDraftPath = LivePath(item, transcriptPath),
+            CompressedPath = item.CompressedRecordingPath
+        };
     }
 
     private void LibraryOpenFolderButton_Click(object sender, RoutedEventArgs e) => OpenPath(SelectedMeeting?.DirectoryPath);

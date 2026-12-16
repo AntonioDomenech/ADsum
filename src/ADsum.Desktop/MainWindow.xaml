@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ADsum.Desktop"
         xmlns:design="clr-namespace:ADsum.Desktop.Design"
-        Title="ADsum 5" Width="1220" Height="856" MinWidth="860" MinHeight="570"
+        Title="ADsum 5.1.0" Width="1220" Height="856" MinWidth="860" MinHeight="570"
         WindowStartupLocation="CenterScreen" Background="{StaticResource AppBackgroundBrush}"
         FontFamily="{StaticResource BrandFont}" Foreground="{StaticResource TextBrush}" FontSize="14"
         TextOptions.TextRenderingMode="Grayscale" UseLayoutRounding="True" FocusVisualStyle="{x:Null}">
@@ -218,11 +218,11 @@
                                 <StackPanel DockPanel.Dock="Top">
                                     <DockPanel Margin="0,0,0,7">
                                         <ProgressBar DockPanel.Dock="Right" Value="{Binding Value, ElementName=MicLevelBar}" AutomationProperties.Name="Live microphone level" />
-                                        <TextBlock Text="Microphone" Style="{StaticResource Label}" ToolTip="{Binding SelectedItem.Name, ElementName=MicrophoneCombo}" />
+                                        <TextBlock x:Name="ActiveMicText" Text="Microphone" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" Margin="0,0,6,0" />
                                     </DockPanel>
                                     <DockPanel>
                                         <ProgressBar DockPanel.Dock="Right" Value="{Binding Value, ElementName=SystemLevelBar}" Foreground="#199CBB" AutomationProperties.Name="Live system level" />
-                                        <TextBlock Text="System audio" Style="{StaticResource Label}" ToolTip="{Binding SelectedItem.Name, ElementName=OutputCombo}" />
+                                        <TextBlock x:Name="ActiveOutputText" Text="System audio" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" Margin="0,0,6,0" />
                                     </DockPanel>
                                     <TextBlock Text="{Binding Text, ElementName=DeviceStatus}" Style="{StaticResource Warning}" />
                                     <Border Style="{StaticResource Rule}" Margin="0,13"/>
@@ -409,7 +409,7 @@
                                             </Grid.ColumnDefinitions>
                                             <ComboBox x:Name="RecordModelCombo" SelectionChanged="TranscriptionModelCombo_SelectionChanged"
                                                       ToolTip="{Binding SelectedItem.DisplayName, RelativeSource={RelativeSource Self}}"
-                                                      AutomationProperties.Name="Speaker transcription model" />
+                                                      AutomationProperties.Name="Speaker labeling or transcription method" />
                                             <Button x:Name="TranscribeButton" Grid.Column="1" Content="Transcribe" Margin="8,0,0,0"
                                                     Style="{StaticResource PrimaryButton}" Click="TranscribeButton_Click" />
                                             <Button x:Name="CreateNotesButton" Grid.Column="2" Content="Create minutes" Margin="8,0,0,0" Click="CreateNotesButton_Click"
@@ -561,7 +561,7 @@
                                             </Grid.ColumnDefinitions>
                                             <ComboBox x:Name="LibraryModelCombo" SelectionChanged="TranscriptionModelCombo_SelectionChanged"
                                                       ToolTip="{Binding SelectedItem.DisplayName, RelativeSource={RelativeSource Self}}"
-                                                      AutomationProperties.Name="Speaker transcription model" />
+                                                      AutomationProperties.Name="Speaker labeling or transcription method" />
                                             <Button x:Name="LibraryTranscribeButton" Grid.Column="1" Content="Transcribe" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
                                                     Click="LibraryTranscribeButton_Click" />
                                             <Button x:Name="LibraryCreateNotesButton" Grid.Column="2" Content="Create minutes" Margin="8,0,0,0"
@@ -666,7 +666,7 @@
                                             </ComboBox>
                                         </StackPanel>
                                     </Grid>
-                                    <TextBlock Text="Live captions combine voices. Choose a speaker model after recording to label turns. API charges apply." Style="{StaticResource Hint}" />
+                                    <TextBlock Text="Live captions use the paid API. After recording, Diarize only adds speaker labels on this PC at no extra API cost." Style="{StaticResource Hint}" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Panel}" Margin="0,20,0,0">
@@ -698,7 +698,7 @@
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Text="ADsum" FontSize="23" FontWeight="Bold" VerticalAlignment="Center" Margin="11,0,0,0" />
-                <TextBlock VerticalAlignment="Center" Text="5" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
+                <TextBlock VerticalAlignment="Center" Text="5.1" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
             </StackPanel>
             <StackPanel x:Name="StatusPanel" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
                 <Ellipse x:Name="StateDot" Height="8" Width="8" Fill="{StaticResource SuccessBrush}" />

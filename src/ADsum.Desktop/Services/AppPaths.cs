@@ -15,16 +15,15 @@ internal static class AppPaths
 
     // Reuse a complete pre-existing runtime for inference only. Setup, transient
     // downloads, bytecode, checkpoints and model caches all belong to v5.
-    internal static string SpeechAssets
+    internal static string SpeechAssets => SpeechAssetsFor(speakersOnly: false);
+
+    internal static string SpeechAssetsFor(bool speakersOnly)
     {
-        get
-        {
-            var previous = Path.Combine(PreviousProfile, "MossRuntime");
-            return !File.Exists(PythonIn(SpeechRuntime)) && File.Exists(PythonIn(previous)) &&
-                Directory.Exists(Path.Combine(previous, "Models", "FasterWhisper", "large-v3-turbo")) &&
-                Directory.Exists(Path.Combine(previous, "Models", "Pyannote", "speaker-diarization-community-1"))
-                    ? previous : SpeechRuntime;
-        }
+        var previous = Path.Combine(PreviousProfile, "MossRuntime");
+        return !File.Exists(PythonIn(SpeechRuntime)) && File.Exists(PythonIn(previous)) &&
+            (speakersOnly || Directory.Exists(Path.Combine(previous, "Models", "FasterWhisper", "large-v3-turbo"))) &&
+            Directory.Exists(Path.Combine(previous, "Models", "Pyannote", "speaker-diarization-community-1"))
+                ? previous : SpeechRuntime;
     }
 
     private static string PythonIn(string root) => Path.Combine(root, ".venv", "Scripts", "python.exe");

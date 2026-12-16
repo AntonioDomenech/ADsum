@@ -226,7 +226,7 @@ internal sealed class LivePcmMixer
         return new LiveFrame(start, bytes);
     }
 
-    private static float Mono(ReadOnlySpan<byte> bytes, int frame, WaveFormat format, bool floating)
+    internal static float Mono(ReadOnlySpan<byte> bytes, int frame, WaveFormat format, bool floating)
     {
         var sum = 0f;
         var width = format.BitsPerSample / 8;

@@ -262,6 +262,9 @@ async Task<LiveDraft> StreamBeforeStopAsync()
     var draft = await finish.WaitAsync(token);
     Check(started.ElapsedMilliseconds - latency < 2500, "peer close blocked the completed draft");
     Check(!draft.IsPartial && draft.Lines.Single().Text == "Bienvenidos a la reunión.", "final text did not replace interim");
+    var saved = LiveSpeakerAlignment.Read(draft.ToText(includeTiming: true)).Passages.Single();
+    Check(saved.Start == 0 && saved.End >= 0.3 && saved.Words == draft.Lines.Single().Text,
+        "final audio frame timing was lost");
     Console.WriteLine($"PASS WebSocket configuration, fragmented UTF-8, delta before Stop ({latency} ms locally), final commit and drain");
     return draft;
 }
@@ -565,6 +568,8 @@ async Task SoakAsync(int minutes)
         Check(wave.TotalTime == TimeSpan.FromMinutes(minutes), "incomplete local audio");
         Check(connections == 2 + (int)Math.Floor((minutes * 60 - 21) / 3000d), "wrong renewal count");
         Check(draft.IsPartial && draft.Lines.Count == acknowledgements && draft.Lines[^1].Offset.TotalSeconds >= minutes * 60 - 6, "missing final turn or gap marker");
+        Check(draft.Lines.All(line => line.End is { } end && end > line.Offset),
+            "lost live turn boundaries after reconnect");
         Check(!feed.HasGaps && Math.Abs(total - frames) <= 4, "overload or audio loss beyond forced interruption");
         Console.WriteLine($"PASS {minutes} min wall clock, {connections} sessions, {acknowledgements} turns, {frames} frames, {wave.Length} PCM bytes. Partial draft flagged, local WAV complete.");
     }

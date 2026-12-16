@@ -1,5 +1,11 @@
 # Streaming audio compatibility harness
 
+The 5.1 tests use synthetic audio to switch both endpoints during one recording. They check a change of format, stale callbacks, unsuccessful opens, returning devices, cancellation during a switch, continuous live audio and a single saved WAV. Run `dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release -- --routes` to run these checks and local draft-labeling tests without physical audio devices or a cloud connection.
+
+Set `ADSUM_TEST_SPEAKERS=1` for the optional offscreen render test on a machine with the local Python runtime. This exercises the Record and Library actions using the mock speaker worker and a temporary recording.
+
+The speaker tests cover timed captions, 5.0 drafts, mixed and overlapping voices, unchanged words, partial warnings and saved revisions. The Python worker tests fail if speaker-only processing attempts to use speech recognition or a transcription checkpoint.
+
 Run `dotnet run --project tests/ADsum.Desktop.AudioHarness/ADsum.Desktop.AudioHarness.csproj -c Release -- --deletion`
 for isolated deletion checks covering individual artifact categories, local-only and
 exported copies, whole meetings, neighbouring meetings, path and junction guards,

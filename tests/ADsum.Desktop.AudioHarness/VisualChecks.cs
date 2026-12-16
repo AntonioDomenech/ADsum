@@ -172,7 +172,14 @@ internal static class VisualChecks
         await WaitForPreview();
         if (w.LibraryTurns.Visibility != Visibility.Visible || w.LibraryTurns.Items.Count != 4)
             throw new Exception("Speaker transcript view missing.");
+        if (w.LibraryModelCombo.SelectedItem != (object)TranscriptionModelCatalog.LiveSpeakers ||
+            !Equals(w.LibraryTranscribeButton.Content, "Diarize only") || !w.LibraryTranscribeButton.IsEnabled)
+            throw new Exception("A live meeting did not default to local diarization.");
         await Shot("Library");
+        w.LibraryModelCombo.SelectedItem = TranscriptionModelCatalog.Resolve(TranscriptionModelCatalog.GptTranscribeId);
+        if (!Equals(w.LibraryTranscribeButton.Content, "Transcribe") ||
+            w.GeneralModelCombo.SelectedItem != (object)TranscriptionModelCatalog.Default)
+            throw new Exception("A one-off transcription changed the normal saved model.");
         async Task SelectMeeting(string path)
         {
             w.LibraryList.SelectedItem = w.LibraryList.Items.Cast<MeetingLibraryItem>()
@@ -180,10 +187,16 @@ internal static class VisualChecks
             await WaitForPreview();
         }
         await SelectMeeting(interrupted);
+        if (!Equals(w.LibraryTranscribeButton.Content, "Transcribe") ||
+            w.LibraryModelCombo.Items.Contains(TranscriptionModelCatalog.LiveSpeakers) ||
+            w.LibraryModelCombo.SelectedItem != (object)TranscriptionModelCatalog.Default)
+            throw new Exception("A meeting without a draft inherited the wrong action.");
         if (!w.LibraryDetailsText.Text.Contains("Recording interrupted", StringComparison.Ordinal))
             throw new Exception("Missing warning for an interrupted meeting.");
         await Shot("Interrupted");
         await SelectMeeting(meeting);
+        if (!Equals(w.LibraryTranscribeButton.Content, "Diarize only"))
+            throw new Exception("Returning to a live meeting retained a paid action.");
         if (w.LibraryDetailsText.Text.Contains("Recording interrupted", StringComparison.Ordinal))
             throw new Exception("An interruption warning carried over to a different recording.");
         await w.Dispatcher.InvokeAsync(w.UpdateLayout, DispatcherPriority.ApplicationIdle);
@@ -373,6 +386,50 @@ internal static class VisualChecks
         var item = new MeetingLibraryService(library).GetMeetings().Single(m => m.DirectoryPath == meeting);
         var source = (RecordingResult)typeof(MainWindow).GetMethod("SourceFor",
             BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [item, item.TranscriptPath])!;
+        var liveSource = source with { TranscriptPath = source.LiveDraftPath };
+        Call("ShowRecording", liveSource, new LiveDraft(lines.ToList(), false),
+            "Live draft saved. Choose Diarize only to label speakers.", false);
+        Call("UpdateUiState");
+        if (!Equals(w.TranscribeButton.Content, "Diarize only") || !w.TranscribeButton.IsEnabled ||
+            w.RecordModelCombo.SelectedItem != (object)TranscriptionModelCatalog.LiveSpeakers)
+            throw new Exception("The saved live review did not default to Diarize only.");
+        await Shot("Diarize-compact", scale: 1.5);
+        w.Width = 1220; w.Height = 820;
+        await Shot("Diarize");
+        Console.WriteLine("PASS live review and library default to Diarize only. No draft restores the saved transcription model.");
+
+        if (Environment.GetEnvironmentVariable("ADSUM_TEST_SPEAKERS") == "1")
+        {
+            // Use the ordinary processing command, a disposable recording and
+            // the shipped worker in mock mode. Never load a model or use a key.
+            var mock = Environment.GetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE");
+            try
+            {
+                Environment.SetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE", "1");
+                var originalDraft = File.ReadAllText(liveSource.LiveDraftPath!);
+                await (Task)Call("ProcessRecordingAsync", liveSource, w.RecordModelCombo)!;
+                var updated = (RecordingResult)Field("_lastResult").GetValue(w)!;
+                if (updated.TranscriptPath == liveSource.TranscriptPath ||
+                    !w.ReviewSearch.Document.Contains("Speaker A: Shall we start with the spring collection?") ||
+                    !File.Exists(updated.TranscriptPath) || File.ReadAllText(liveSource.LiveDraftPath!) != originalDraft ||
+                    !Equals(w.TranscribeButton.Content, "Diarize only"))
+                    throw new Exception("Diarize only did not save a separate speaker version.");
+                w.MainTabs.SelectedIndex = 1;
+                await WaitForPreview();
+                if (w.LibraryTranscriptVersionCombo.SelectedItem is not TranscriptVersion
+                    { ModelId: TranscriptionModelCatalog.LiveSpeakersId } ||
+                    !w.LibraryFind.Document.Contains("Speaker A: Shall we start with the spring collection?"))
+                    throw new Exception("The library failed to select the newly labeled version.");
+                await (Task)Call("ProcessRecordingAsync", updated, w.LibraryModelCombo)!;
+                await WaitForPreview();
+                if (Directory.GetFiles(meeting, "transcription-live-speakers-*.md").Length != 2 ||
+                    File.ReadAllText(liveSource.LiveDraftPath!) != originalDraft)
+                    throw new Exception("The library overwrote the earlier transcript.");
+                w.MainTabs.SelectedIndex = 0;
+                Console.WriteLine("PASS WPF review and library ran the local speaker-only worker, kept the draft and created two versions");
+            }
+            finally { Environment.SetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE", mock); }
+        }
         var encode = new TaskCompletionSource<RecordingResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         Func<IProgress<string>, Task<RecordingResult>> wait = _ => encode.Task;
         var saving = (Task)Call("RunMeetingJobAsync", source, "Preparing MP3", wait,

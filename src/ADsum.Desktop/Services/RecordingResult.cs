@@ -18,4 +18,8 @@ public sealed record RecordingResult(
     string? MinutesPath,
     TrackMetrics Microphone,
     TrackMetrics System,
-    TrackMetrics Mixed);
+    TrackMetrics Mixed)
+{
+    internal string? LiveDraftPath { get; init; }
+    internal string? CompressedPath { get; init; }
+}

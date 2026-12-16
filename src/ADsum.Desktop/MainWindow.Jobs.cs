@@ -14,12 +14,13 @@ public partial class MainWindow
 
     private async void TranscribeButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_lastResult is { } result) await TranscribeAsync(result);
+        if (_lastResult is { } result) await ProcessRecordingAsync(result, RecordModelCombo);
     }
 
     private async void LibraryTranscribeButton_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedMeeting is { IsReadOnly: false } item && !BrowsingPrevious) await TranscribeAsync(SourceFor(item, SelectedVersion?.Path));
+        if (SelectedMeeting is { IsReadOnly: false } item && !BrowsingPrevious)
+            await ProcessRecordingAsync(SourceFor(item, SelectedVersion?.Path), LibraryModelCombo);
     }
 
     private async void CreateNotesButton_Click(object sender, RoutedEventArgs e)
@@ -35,10 +36,29 @@ public partial class MainWindow
         }
     }
 
-    private async Task TranscribeAsync(RecordingResult source)
+    private async Task ProcessRecordingAsync(RecordingResult source, System.Windows.Controls.ComboBox selector)
     {
+        if (selector.SelectedItem is not TranscriptionModelOption model ||
+            (selector.Tag as string) != source.LiveDraftPath) return;
+        if (model == TranscriptionModelCatalog.LiveSpeakers)
+        {
+            if (source.LiveDraftPath is null) return;
+            LabeledLiveText? labeled = null;
+            await RunMeetingJobAsync(source, "Labeling speakers", async progress =>
+            {
+                labeled = await _transcription.DiarizeLiveAsync(source, progress);
+                return MeetingArtifactStore.SaveLiveSpeakers(source, labeled);
+            }, result =>
+            {
+                var message = labeled!.Partial ? "Speakers added to the partial draft" :
+                    labeled.Unclear > 0 ? $"Speakers added · {labeled.Unclear} unclear passages" :
+                    "Speakers added locally · Original live words kept";
+                var preview = labeled.Partial ? "Partial draft. Some speech may be missing.\n\n" + labeled.Text : labeled.Text;
+                ShowCompletedTranscript(source, result, preview, message);
+            });
+            return;
+        }
         if (source.MixedPath is not { } audioPath) return;
-        var model = _settings.SelectedTranscriptionModel;
         var apiKey = model.RequiresOpenAiKey ? _settings.OpenAiKey : null;
         if (model.RequiresOpenAiKey && string.IsNullOrWhiteSpace(apiKey))
         {
@@ -70,20 +90,22 @@ public partial class MainWindow
                 topic ??= MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
             }
             return MeetingArtifactStore.SaveTranscript(source, transcript, model, run.CompressedAudioPath, generalTerms, topic);
-        }, result =>
+        }, result => ShowCompletedTranscript(source, result, transcript.Trim(), $"Saved with {model.DisplayName}"));
+    }
+
+    private void ShowCompletedTranscript(RecordingResult source, RecordingResult result, string text, string message)
+    {
+        if (ReplaceLastResult(source, result))
         {
-            if (ReplaceLastResult(source, result))
-            {
-                ReviewSearch.Load(transcript.Trim(), true);
-                TranscriptStateText.Text = $"Saved with {model.DisplayName}";
-                ReviewTabs.SelectedIndex = 0;
-            }
-            if (SamePath(SelectedMeeting?.DirectoryPath, source.SessionDirectory))
-            {
-                LibraryTabs.SelectedIndex = 0;
-                _preferredVersion = result.TranscriptPath;
-            }
-        });
+            ReviewSearch.Load(text, true);
+            TranscriptStateText.Text = message;
+            ReviewTabs.SelectedIndex = 0;
+        }
+        if (SamePath(SelectedMeeting?.DirectoryPath, source.SessionDirectory))
+        {
+            LibraryTabs.SelectedIndex = 0;
+            _preferredVersion = result.TranscriptPath;
+        }
     }
 
     private async Task CreateNotesAsync(RecordingResult source)

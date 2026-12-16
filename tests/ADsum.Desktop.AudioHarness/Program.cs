@@ -50,8 +50,11 @@ try
         return;
     }
 
+    SpeakerOnlyChecks.Run(root);
+    RouteChecks.Run(root);
+    if (args.Contains("--routes")) return;
     RunCompatibilityChecks(root);
-RecordingPauseChecks.Run(root);
+    RecordingPauseChecks.Run(root);
     RunLibraryDurationChecks(root);
     RunDiarizedAlignmentChecks();
     await OpenAiTranscriptionChecks.RunAsync(root);

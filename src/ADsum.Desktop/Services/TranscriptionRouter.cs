@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace ADsum.Desktop.Services;
 
 public sealed class TranscriptionRouter : IDisposable
@@ -14,6 +16,29 @@ public sealed class TranscriptionRouter : IDisposable
         _compression = compression ?? new AudioCompressionService();
         _local = new MossTranscriptionService(resourceCoordinator, allowExternalJobFallback);
         _openAi = new OpenAiTranscriptionService();
+    }
+
+    // Deliberately separate from TranscribeAsync. No key, cloud client,
+    // general terms, title generator or fallback transcription is involved.
+    internal async Task<LabeledLiveText> DiarizeLiveAsync(RecordingResult source,
+        IProgress<string>? progress, CancellationToken token = default)
+    {
+        if (source.LiveDraftPath is not { } path || !File.Exists(path))
+            throw new FileNotFoundException("The saved live draft is missing. Refresh the library.");
+        var audio = File.Exists(source.MixedPath) ? source.MixedPath : source.CompressedPath;
+        if (audio is null || !File.Exists(audio))
+            throw new FileNotFoundException("Keep the recording or MP3 so ADsum can distinguish voices.");
+        if (AppPaths.HasLink(path) || AppPaths.HasLink(audio) ||
+            !string.Equals(Path.GetDirectoryName(path), source.SessionDirectory, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetDirectoryName(audio), source.SessionDirectory, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose the live draft and audio from the same meeting folder.");
+        var original = await File.ReadAllTextAsync(path, token).ConfigureAwait(false);
+        var draft = LiveSpeakerAlignment.Read(original);
+        var times = await _local.DiarizeOnlyAsync(audio, progress, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (original != await File.ReadAllTextAsync(path, token).ConfigureAwait(false))
+            throw new IOException("The draft changed during speaker labeling. Run Diarize only again.");
+        return LiveSpeakerAlignment.Label(draft, times);
     }
 
     public async Task<TranscriptionRunResult> TranscribeAsync(

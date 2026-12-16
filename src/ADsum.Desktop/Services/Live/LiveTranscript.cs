@@ -3,16 +3,24 @@ using System.Text.Json;
 
 namespace ADsum.Desktop.Services;
 
-internal sealed record LiveLine(TimeSpan Offset, string Text, bool IsFinal)
+internal sealed record LiveLine(TimeSpan Offset, string Text, bool IsFinal, TimeSpan? End = null)
 {
     public string Timestamp => $"{(int)Offset.TotalHours:00}:{Offset.Minutes:00}:{Offset.Seconds:00}";
 }
 
 internal sealed record LiveDraft(IReadOnlyList<LiveLine> Lines, bool IsPartial, string Model = OpenAiLiveTranscription.Model)
 {
-    internal string ToText() => string.Join(Environment.NewLine + Environment.NewLine,
+    internal string ToText(bool includeTiming = false) => string.Join(Environment.NewLine + Environment.NewLine,
         Lines.Where(line => !string.IsNullOrWhiteSpace(line.Text))
-             .Select(line => $"[{line.Timestamp}] {line.Text.Trim()}"));
+             .Select(line => $"[{Range(line, includeTiming)}] {line.Text.Trim()}"));
+
+    private static string Range(LiveLine line, bool includeTiming)
+    {
+        if (!includeTiming || line.End is not { } end || end <= line.Offset) return line.Timestamp;
+        static string Stamp(TimeSpan t) => FormattableString.Invariant(
+            $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}.{t.Milliseconds:000}");
+        return $"{Stamp(line.Offset)} - {Stamp(end)}";
+    }
 }
 
 internal readonly record struct LiveChanges(int From, IReadOnlyList<LiveLine> Lines);
@@ -35,6 +43,7 @@ internal sealed class LiveTranscript
     private readonly Lock _lock = new();
     private readonly List<Turn> _turns = [];
     private readonly List<TimeSpan> _offsets = [];
+    private readonly Dictionary<int, TimeSpan> _ends = [];
     private readonly Dictionary<string, Turn> _items = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Turn> _following = new(StringComparer.Ordinal);
     private int _ordered;
@@ -63,6 +72,7 @@ internal sealed class LiveTranscript
             _following.Clear();
             _lastOrderedId = "";
             _ordered = _turns.Count;
+            for (var i = _ordered; i < _offsets.Count; ++i) _ends.Remove(i);
             _offsets.RemoveRange(_ordered, _offsets.Count - _ordered);
             _completed = 0;
         }
@@ -73,6 +83,16 @@ internal sealed class LiveTranscript
         lock (_lock)
         {
             _offsets.Add(offset);
+        }
+    }
+
+    // Use the time of the last submitted audio frame, not the arrival time
+    // of the network reply. Empty turns do not stretch the preceding words.
+    internal void EndTurn(TimeSpan end)
+    {
+        lock (_lock)
+        {
+            if (_offsets.Count > 0) _ends[_offsets.Count - 1] = end;
         }
     }
 
@@ -194,5 +214,6 @@ internal sealed class LiveTranscript
     }
 
     private LiveLine LineAt(int index) =>
-        new(_offsets[index], _turns[index].Text.ToString(), _turns[index].Final);
+        new(_offsets[index], _turns[index].Text.ToString(), _turns[index].Final,
+            _ends.TryGetValue(index, out var end) ? end : null);
 }

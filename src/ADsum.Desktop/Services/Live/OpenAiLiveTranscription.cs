@@ -252,6 +252,7 @@ internal sealed class OpenAiLiveTranscription : IDisposable
     {
         var commits = 0;
         var pending = 0;
+        var through = TimeSpan.Zero;
         var quiet = 0;
         var started = _clock.GetTimestamp();
         await foreach (var frame in frames.ReadAllAsync(token).ConfigureAwait(false))
@@ -261,10 +262,12 @@ internal sealed class OpenAiLiveTranscription : IDisposable
                 Transcript.StartTurn(frame.Offset);
             }
             await AppendAsync(socket, frame.Pcm, token).ConfigureAwait(false);
+            through = frame.Offset + TimeSpan.FromMilliseconds(LiveFrame.Milliseconds);
             pending += LiveFrame.Milliseconds;
             quiet = IsQuiet(frame.Pcm) ? quiet + LiveFrame.Milliseconds : 0;
             if ((pending >= 3_000 && quiet >= 450 && (quiet < pending || pending >= 6_000)) || pending >= 20_000)
             {
+                Transcript.EndTurn(through);
                 await SendAsync(socket, Commit, token).ConfigureAwait(false);
                 commits++;
                 pending = 0;
@@ -284,6 +287,7 @@ internal sealed class OpenAiLiveTranscription : IDisposable
             {
                 await AppendAsync(socket, new byte[LiveFrame.Samples * sizeof(short)], token).ConfigureAwait(false);
             }
+            Transcript.EndTurn(through);
             await SendAsync(socket, Commit, token).ConfigureAwait(false);
             commits++;
         }

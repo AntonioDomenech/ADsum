@@ -22,10 +22,9 @@ public sealed class MeetingRecorder : IDisposable
     private const int StreamingMixBufferSize = 16384;
     private static readonly TimeSpan TimelineGapTolerance = TimeSpan.FromMilliseconds(40);
     private readonly AudioDeviceService _devices = new();
-    private readonly object _micLock = new();
-    private readonly object _systemLock = new();
-    private WasapiCapture? _microphoneCapture;
-    private WasapiLoopbackCapture? _systemCapture;
+    private readonly ICaptureEndpoints _endpoints;
+    private readonly string _library;
+    private CaptureMonitor? _monitor;
     private WaveFileWriter? _microphoneWriter;
     private WaveFileWriter? _systemWriter;
     private RecordingClock _clock = new();
@@ -35,8 +34,17 @@ public sealed class MeetingRecorder : IDisposable
     private string _sessionDirectory = "";
     private long _microphoneTimelineBytes;
     private long _systemTimelineBytes;
-    private volatile bool _microphoneLost;
-    private volatile bool _systemLost;
+    private volatile bool _hadGap;
+    internal AudioDeviceInfo? ActiveMicrophone => _monitor?.Mic.Active;
+    internal AudioDeviceInfo? ActiveOutput => _monitor?.Output.Active;
+
+    public MeetingRecorder() : this(new CaptureEndpoints(), AppPaths.Recordings) { }
+
+    internal MeetingRecorder(ICaptureEndpoints endpoints, string library)
+    {
+        _endpoints = endpoints;
+        _library = library;
+    }
 
     public bool IsRecording { get; private set; }
 
@@ -53,16 +61,19 @@ public sealed class MeetingRecorder : IDisposable
 
     public string? ActiveSessionDirectory => IsRecording ? _sessionDirectory : null;
 
-    internal string? CaptureWarning => (_microphoneLost, _systemLost) switch
-    {
-        (true, true) => "Both devices stopped. Stop the recording and reconnect them.",
-        (true, false) => "Microphone disconnected. System audio is still recording.",
-        (false, true) => "System audio disconnected. Microphone is still recording.",
-        _ when _clock.Interrupted => "Recording was interrupted. Check both meters.",
-        _ => null
-    };
+    internal string? CaptureWarning => _monitor is not { } monitor ? null :
+        (monitor.Mic.Active, monitor.Output.Active) switch
+        {
+            (null, null) => "Both devices disconnected. Reconnecting…",
+            (null, _) => "Looking for a microphone. System sound is still recording.",
+            (_, null) => "Looking for an output. The microphone is still recording.",
+            _ when _clock.Interrupted => "Recording was interrupted. Check both meters.",
+            _ when monitor.Mic.Changed => $"Using {monitor.Mic.Active?.Name}",
+            _ when monitor.Output.Changed => $"Using {monitor.Output.Active?.Name}",
+            _ => null
+        };
 
-    internal string? SavedWarning => _clock.Interrupted || _microphoneLost || _systemLost
+    internal string? SavedWarning => _clock.Interrupted || _hadGap
         ? "Recording interrupted. Some audio may be missing." : null;
 
     public void Start(string name, string microphoneId, string outputId) =>
@@ -83,26 +94,22 @@ public sealed class MeetingRecorder : IDisposable
         _liveAudio = liveAudio;
         try
         {
-            _microphoneCapture = new WasapiCapture(_devices.GetMicrophone(microphoneId));
-            _systemCapture = new WasapiLoopbackCapture(_devices.GetRenderDevice(outputId));
-            _microphoneWriter = new WaveFileWriter(Path.Combine(_sessionDirectory, "microphone.wav"), _microphoneCapture.WaveFormat);
-            _systemWriter = new WaveFileWriter(Path.Combine(_sessionDirectory, "system.wav"), _systemCapture.WaveFormat);
-            _microphoneCapture.DataAvailable += MicrophoneDataAvailable;
-            _systemCapture.DataAvailable += SystemDataAvailable;
-            _microphoneCapture.RecordingStopped += CaptureStopped;
-            _systemCapture.RecordingStopped += CaptureStopped;
-
+            _microphoneWriter = new WaveFileWriter(Path.Combine(_sessionDirectory, "microphone.wav"), CapturePcm.Format);
+            _systemWriter = new WaveFileWriter(Path.Combine(_sessionDirectory, "system.wav"), CapturePcm.Format);
             _microphoneTimelineBytes = 0;
             _systemTimelineBytes = 0;
-            _microphoneLost = _systemLost = false;
+            _hadGap = false;
             _microphoneLevel.Update(0);
             _systemLevel.Update(0);
             _clock = new RecordingClock();
             _clock.Start();
             _liveAudio?.Start(_clock);
             IsRecording = true;
-            _microphoneCapture.StartRecording();
-            _systemCapture.StartRecording();
+            _monitor = new CaptureMonitor(_endpoints, microphoneId, outputId,
+                (bytes, count) => WritePacket(_microphoneWriter, _microphoneLevel, bytes, count, ref _microphoneTimelineBytes),
+                (bytes, count) => WritePacket(_systemWriter, _systemLevel, bytes, count, ref _systemTimelineBytes),
+                () => MarkLost(_microphoneLevel), () => MarkLost(_systemLevel));
+            _monitor.Start();
         }
         catch
         {
@@ -196,42 +203,17 @@ public sealed class MeetingRecorder : IDisposable
         StopCaptureObjects();
     }
 
-    private void MicrophoneDataAvailable(object? sender, WaveInEventArgs e)
+    private void WritePacket(WaveFileWriter writer, LevelMeter meter, byte[] bytes, int count, ref long timeline)
     {
-        lock (_micLock)
-        {
-            if (sender != _microphoneCapture || _microphoneWriter is not { } writer) return;
-            _microphoneLevel.Update(CalculateRms(e.Buffer, e.BytesRecorded, writer.WaveFormat));
-            WriteTimelineAligned(writer, e.Buffer, e.BytesRecorded, ref _microphoneTimelineBytes, _clock.Elapsed, _liveAudio);
-        }
+        meter.Update(CalculateRms(bytes, count, writer.WaveFormat));
+        WriteTimelineAligned(writer, bytes, count, ref timeline, _clock.Elapsed, _liveAudio);
     }
 
-    private void SystemDataAvailable(object? sender, WaveInEventArgs e)
+    private void MarkLost(LevelMeter meter)
     {
-        lock (_systemLock)
-        {
-            if (sender != _systemCapture || _systemWriter is not { } writer) return;
-            _systemLevel.Update(CalculateRms(e.Buffer, e.BytesRecorded, writer.WaveFormat));
-            WriteTimelineAligned(writer, e.Buffer, e.BytesRecorded, ref _systemTimelineBytes, _clock.Elapsed, _liveAudio);
-        }
-    }
-
-    private void CaptureStopped(object? sender, StoppedEventArgs e)
-    {
-        if (sender == _microphoneCapture)
-        {
-            _microphoneLevel.Update(0);
-            _microphoneLost = true;
-        }
-        if (sender == _systemCapture)
-        {
-            _systemLevel.Update(0);
-            _systemLost = true;
-        }
-        if (_microphoneLost || _systemLost)
-        {
-            _liveAudio?.MarkGap();
-        }
+        meter.Update(0);
+        _hadGap = true;
+        _liveAudio?.MarkGap();
     }
 
     private void StopCaptureObjects()
@@ -246,38 +228,14 @@ public sealed class MeetingRecorder : IDisposable
             catch (Exception ex) { releaseError ??= ex; }
         }
 
-        var microphoneCapture = _microphoneCapture;
-        var systemCapture = _systemCapture;
-        _microphoneCapture = null;
-        _systemCapture = null;
-
-        if (microphoneCapture is not null)
-        {
-            microphoneCapture.DataAvailable -= MicrophoneDataAvailable;
-            microphoneCapture.RecordingStopped -= CaptureStopped;
-            SafeStop(microphoneCapture);
-            Release(microphoneCapture);
-        }
-
-        if (systemCapture is not null)
-        {
-            systemCapture.DataAvailable -= SystemDataAvailable;
-            systemCapture.RecordingStopped -= CaptureStopped;
-            SafeStop(systemCapture);
-            Release(systemCapture);
-        }
-
-        lock (_micLock)
-        {
-            Release(_microphoneWriter);
-            _microphoneWriter = null;
-        }
-
-        lock (_systemLock)
-        {
-            Release(_systemWriter);
-            _systemWriter = null;
-        }
+        // Join the device monitor and all capture callbacks before closing
+        // either writer. Late notifications cannot reopen a stopped session.
+        Release(_monitor);
+        _monitor = null;
+        Release(_microphoneWriter);
+        _microphoneWriter = null;
+        Release(_systemWriter);
+        _systemWriter = null;
 
         _liveAudio?.Complete();
         _liveAudio = null;
@@ -285,18 +243,6 @@ public sealed class MeetingRecorder : IDisposable
         {
             throw new IOException($"Could not finalize all audio tracks. Check the files in {_sessionDirectory}. " +
                 releaseError.Message, releaseError);
-        }
-    }
-
-    private static void SafeStop(IWaveIn capture)
-    {
-        try
-        {
-            capture.StopRecording();
-        }
-        catch
-        {
-            // Device may already be stopped or disconnected.
         }
     }
 
@@ -322,9 +268,9 @@ public sealed class MeetingRecorder : IDisposable
         }
     }
 
-    private static string CreateSessionDirectory(string name, DateTime startedAt)
+    private string CreateSessionDirectory(string name, DateTime startedAt)
     {
-        var root = AppPaths.Recordings;
+        var root = _library;
         AppPaths.RequireWritable(root);
         var stamp = startedAt.ToString("yyyyMMdd-HHmm");
         var slug = MeetingArtifactStore.Slugify(name);

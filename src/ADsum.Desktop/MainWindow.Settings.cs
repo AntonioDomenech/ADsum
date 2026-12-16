@@ -85,13 +85,45 @@ public partial class MainWindow
         GeneralTermsBox.Text = string.Join(Environment.NewLine, _settings.GeneralTerms);
     }
 
+    private void ConfigureProcessing(ComboBox selector, string? draft)
+    {
+        if (!_ready || _syncingModelSelection || (selector.Tag as string) == draft) return;
+        _syncingModelSelection = true;
+        try
+        {
+            selector.Tag = draft;
+            selector.ItemsSource = draft is null ? TranscriptionModelCatalog.All : TranscriptionModelCatalog.WithLiveDraft;
+            selector.SelectedItem = draft is null ? _settings.SelectedTranscriptionModel : TranscriptionModelCatalog.LiveSpeakers;
+            ShowProcessingChoice(selector);
+        }
+        finally { _syncingModelSelection = false; }
+    }
+
+    private void ShowProcessingChoice(ComboBox selector)
+    {
+        if (selector.SelectedItem is not TranscriptionModelOption option) return;
+        var review = selector == RecordModelCombo;
+        var action = review ? TranscribeButton : LibraryTranscribeButton;
+        var description = review ? RecordModelDescription : LibraryModelDescription;
+        var labelOnly = option == TranscriptionModelCatalog.LiveSpeakers;
+        action.Content = labelOnly ? "Diarize only" : "Transcribe";
+        action.ToolTip = labelOnly
+            ? "Use the saved live words and label speakers locally. No new transcription or upload."
+            : option.Description;
+        description.Text = option.Description;
+    }
+
     private void SelectModel(TranscriptionModelOption model)
     {
         _syncingModelSelection = true;
         try
         {
-            RecordModelCombo.SelectedItem = LibraryModelCombo.SelectedItem = GeneralModelCombo.SelectedItem = model;
-            RecordModelDescription.Text = LibraryModelDescription.Text = model.Description;
+            GeneralModelCombo.SelectedItem = model;
+            foreach (var selector in new[] { RecordModelCombo, LibraryModelCombo })
+            {
+                if (selector.Tag is null) selector.SelectedItem = model;
+                ShowProcessingChoice(selector);
+            }
             GeneralModelDescription.Text = $"{model.CapabilitySummary}. {model.Description}";
         }
         finally
@@ -103,6 +135,14 @@ public partial class MainWindow
     private void TranscriptionModelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || _syncingModelSelection || sender is not ComboBox { SelectedItem: TranscriptionModelOption selected }) return;
+        // A live meeting starts on the local, words-preserving action. Choosing
+        // a different action here must not change another meeting's default.
+        if (sender is ComboBox { Tag: string } selector)
+        {
+            ShowProcessingChoice(selector);
+            UpdateUiState();
+            return;
+        }
         try
         {
             _settings.SaveGeneralSettings(selected.Id, _settings.GeneralTerms);

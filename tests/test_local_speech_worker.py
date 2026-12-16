@@ -108,6 +108,61 @@ def _speaker_reentry_request(
     }
 
 
+def test_speakers_only_never_transcribes_or_touches_asr_checkpoints(tmp_path, monkeypatch):
+    audio = tmp_path / "meeting.wav"
+    _write_wav(audio, 12.0)
+    output = tmp_path / "voices.json"
+    checkpoints = tmp_path / "must_not_be_created"
+    request = _speaker_reentry_request(audio, output, checkpoints)
+    request.update(speakersOnly=True, wordTimestamps=False, asrModelPath=str(tmp_path / "absent"))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Speaker-only mode invoked an ASR or checkpoint path")
+
+    for name in ("_checkpoint_directory", "_load_asr_checkpoint", "default_asr_model_path",
+                 "_run_asr_with_fallback", "MockAsrEngine", "FasterWhisperEngine",
+                 "assign_speakers_to_words", "sha256_file"):
+        monkeypatch.setattr(worker, name, forbidden)
+    events = []
+    result = worker.run_request(request, events.append)
+    assert json.loads(output.read_text()) == result
+    assert result["speakersOnly"] is True
+    assert not any(key in result for key in ("text", "words", "segments", "asrCheckpointPath"))
+    assert [turn["speaker"] for turn in result["speakerTurns"]] == ["S01", "S02", "S01"]
+    assert result["overlapTurns"][0]["speakers"] == ["S01", "S02"]
+    assert result["coverage"] == {"complete": True, "coveredUntil": 12.0}
+    assert not checkpoints.exists()
+    assert events[-1]["type"] == "completed"
+    assert not any("asr" in e.get("phase", "") for e in events)
+
+
+def test_empty_speaker_result_does_not_fall_back_to_asr(tmp_path):
+    audio = tmp_path / "one.wav"
+    _write_wav(audio, 1)
+    output = tmp_path / "result.json"
+    request = {
+        "audioPath": str(audio), "outputPath": str(output), "speakersOnly": True,
+        "mockInference": {"exclusiveSpeakerTurns": []},
+    }
+    with pytest.raises(worker.WorkerError, match="No speakers"):
+        worker.run_request(request, lambda _: None)
+    assert not output.exists()
+    request["speakersOnly"] = "true"
+    with pytest.raises(worker.WorkerError, match="speakersOnly"):
+        worker.run_request(request, lambda _: None)
+
+
+def test_speakers_only_cli_rejects_an_ordinary_job(tmp_path):
+    output = tmp_path / "unexpected.json"
+    process = subprocess.run(
+        [sys.executable, str(WORKER_PATH), "--speakers-only"],
+        input=json.dumps({"outputPath": str(output)}), text=True, capture_output=True, check=False,
+    )
+    assert process.returncode != 0
+    assert "speakersOnly=true" in process.stdout
+    assert not output.exists()
+
+
 def test_normalize_request_is_post_recording_and_multilingual(tmp_path: Path) -> None:
     audio = tmp_path / "meeting.wav"
     _write_wav(audio, 1.0)
