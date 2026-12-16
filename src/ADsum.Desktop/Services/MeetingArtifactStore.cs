@@ -6,10 +6,24 @@ namespace ADsum.Desktop.Services;
 public static class MeetingArtifactStore
 {
     public const string RecordingFileName = "recording.wav";
+    internal const string WarningFileName = "adsum-capture-warning.txt";
     public const string LegacyTranscriptFileName = "transcription.md";
     public const string LegacyMinutesFileName = "meeting-minutes.md";
     public const string LiveDraftFileName = "transcription-live-draft.md";
     private const int MaxSlugLength = 80;
+
+    internal static void TryRecordWarning(string directory, string warning)
+    {
+        try
+        {
+            var path = Path.Combine(directory, WarningFileName);
+            AppPaths.RequireWritable(path);
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            stream.Write(Encoding.UTF8.GetBytes(warning + Environment.NewLine));
+        }
+        // The on-screen warning still applies. Do not lose audio if this note fails.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
 
     // Keep provenance in the Markdown file. The library already shows the
     // title, date and model, so open the preview at the first spoken words.
@@ -48,7 +62,7 @@ public static class MeetingArtifactStore
             .AppendLine($"Transcription model: {draft.Model}")
             .AppendLine("Source: live microphone and system audio. Times are approximate. No speaker labels.")
             .AppendLine(draft.IsPartial
-                ? "Partial draft. Some speech may be missing. Transcribe the saved recording for a complete version."
+                ? "Partial draft. Some speech may be missing. Check the saved recording."
                 : "Live draft. Transcribe the saved recording separately for speaker labels.")
             .AppendLine().AppendLine("## Transcript").AppendLine();
         var path = Path.Combine(result.SessionDirectory, LiveDraftFileName);

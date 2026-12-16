@@ -28,7 +28,7 @@ public sealed class MeetingRecorder : IDisposable
     private WasapiLoopbackCapture? _systemCapture;
     private WaveFileWriter? _microphoneWriter;
     private WaveFileWriter? _systemWriter;
-    private readonly Stopwatch _clock = new();
+    private RecordingClock _clock = new();
     private LiveAudioFeed? _liveAudio;
     private DateTime _startedLocalTime;
     private string _sessionName = "";
@@ -58,8 +58,12 @@ public sealed class MeetingRecorder : IDisposable
         (true, true) => "Both devices stopped. Stop the recording and reconnect them.",
         (true, false) => "Microphone disconnected. System audio is still recording.",
         (false, true) => "System audio disconnected. Microphone is still recording.",
+        _ when _clock.Interrupted => "Recording was interrupted. Check both meters.",
         _ => null
     };
+
+    internal string? SavedWarning => _clock.Interrupted || _microphoneLost || _systemLost
+        ? "Recording interrupted. Some audio may be missing." : null;
 
     public void Start(string name, string microphoneId, string outputId) =>
         Start(name, microphoneId, outputId, null);
@@ -93,8 +97,9 @@ public sealed class MeetingRecorder : IDisposable
             _microphoneLost = _systemLost = false;
             _microphoneLevel.Update(0);
             _systemLevel.Update(0);
-            _clock.Restart();
-            _liveAudio?.Start();
+            _clock = new RecordingClock();
+            _clock.Start();
+            _liveAudio?.Start(_clock);
             IsRecording = true;
             _microphoneCapture.StartRecording();
             _systemCapture.StartRecording();
@@ -114,9 +119,11 @@ public sealed class MeetingRecorder : IDisposable
             throw new InvalidOperationException("No recording is active.");
         }
 
-        var duration = _clock.Elapsed;
         IsRecording = false;
         StopCaptureObjects();
+        var duration = _clock.Elapsed;
+        if (SavedWarning is { } warning)
+            MeetingArtifactStore.TryRecordWarning(_sessionDirectory, warning);
 
         var microphonePath = ExistingPath(Path.Combine(_sessionDirectory, "microphone.wav"));
         var systemPath = ExistingPath(Path.Combine(_sessionDirectory, "system.wav"));
@@ -195,7 +202,7 @@ public sealed class MeetingRecorder : IDisposable
         {
             if (sender != _microphoneCapture || _microphoneWriter is not { } writer) return;
             _microphoneLevel.Update(CalculateRms(e.Buffer, e.BytesRecorded, writer.WaveFormat));
-            WriteTimelineAligned(writer, writer.WaveFormat, e.Buffer, e.BytesRecorded, ref _microphoneTimelineBytes);
+            WriteTimelineAligned(writer, e.Buffer, e.BytesRecorded, ref _microphoneTimelineBytes, _clock.Elapsed, _liveAudio);
         }
     }
 
@@ -205,7 +212,7 @@ public sealed class MeetingRecorder : IDisposable
         {
             if (sender != _systemCapture || _systemWriter is not { } writer) return;
             _systemLevel.Update(CalculateRms(e.Buffer, e.BytesRecorded, writer.WaveFormat));
-            WriteTimelineAligned(writer, writer.WaveFormat, e.Buffer, e.BytesRecorded, ref _systemTimelineBytes);
+            WriteTimelineAligned(writer, e.Buffer, e.BytesRecorded, ref _systemTimelineBytes, _clock.Elapsed, _liveAudio);
         }
     }
 
@@ -229,7 +236,7 @@ public sealed class MeetingRecorder : IDisposable
 
     private void StopCaptureObjects()
     {
-        _clock.Stop();
+        _clock.Dispose();
         Exception? releaseError = null;
         // A failing device or a full disk must not leave the other channel
         // locked or prevent completion of the independent live feed.
@@ -408,9 +415,11 @@ public sealed class MeetingRecorder : IDisposable
         return samples == 0 || !double.IsFinite(sum) ? 0 : (float)Math.Sqrt(sum / samples);
     }
 
-    private void WriteTimelineAligned(WaveFileWriter writer, WaveFormat format, byte[] buffer, int bytesRecorded, ref long timelineBytes)
+    internal static void WriteTimelineAligned(WaveFileWriter writer, byte[] buffer, int bytesRecorded,
+        ref long timelineBytes, TimeSpan elapsed, LiveAudioFeed? liveAudio = null)
     {
-        var chunkStartBytes = EstimateChunkStartBytes(format, bytesRecorded);
+        var format = writer.WaveFormat;
+        var chunkStartBytes = EstimateChunkStartBytes(format, bytesRecorded, elapsed);
         var gapBytes = chunkStartBytes - timelineBytes;
         var toleranceBytes = DurationToAlignedBytes(TimelineGapTolerance, format);
         if (gapBytes > toleranceBytes)
@@ -420,7 +429,7 @@ public sealed class MeetingRecorder : IDisposable
         }
 
         writer.Write(buffer, 0, bytesRecorded);
-        _liveAudio?.Capture(buffer, bytesRecorded, format, timelineBytes);
+        liveAudio?.Capture(buffer, bytesRecorded, format, timelineBytes);
         // Checkpoint the WAV header once a second instead of seeking and
         // flushing on every capture callback. Dispose writes the final header.
         if (timelineBytes / format.AverageBytesPerSecond != (timelineBytes + bytesRecorded) / format.AverageBytesPerSecond)
@@ -430,11 +439,11 @@ public sealed class MeetingRecorder : IDisposable
         timelineBytes += bytesRecorded;
     }
 
-    private long EstimateChunkStartBytes(WaveFormat format, int bytesRecorded)
+    private static long EstimateChunkStartBytes(WaveFormat format, int bytesRecorded, TimeSpan elapsed)
     {
         var averageBytesPerSecond = Math.Max(1, format.AverageBytesPerSecond);
         var chunkDuration = TimeSpan.FromSeconds((double)bytesRecorded / averageBytesPerSecond);
-        var chunkStart = _clock.Elapsed - chunkDuration;
+        var chunkStart = elapsed - chunkDuration;
         if (chunkStart < TimeSpan.Zero)
         {
             chunkStart = TimeSpan.Zero;

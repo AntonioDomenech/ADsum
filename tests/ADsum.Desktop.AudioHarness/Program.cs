@@ -51,6 +51,7 @@ try
     }
 
     RunCompatibilityChecks(root);
+RecordingPauseChecks.Run(root);
     RunLibraryDurationChecks(root);
     RunDiarizedAlignmentChecks();
     await OpenAiTranscriptionChecks.RunAsync(root);

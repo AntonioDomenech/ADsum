@@ -73,7 +73,9 @@ dotnet run --project tests/ADsum.Desktop.AudioHarness -c Release -- --render-pla
 
 The visual fixture renders WPF controls off screen using synthetic data. It covers both window sizes, protected earlier meetings, long transcript search, notes, attachments, captions and the deletion dialog. The playback run also opens an audio output and uses a silent fixture to check seeking and cleanup. The generated images illustrate test states. They do not capture a real desktop.
 
-To exercise long sessions in real elapsed time, use the offline Realtime harness.
+Both harnesses simulate a four-hour pause. The desktop check verifies the exact WAV samples on either side, preserves an ordinary quiet period and checks the warning in the library. The live check verifies the frames before and after the pause and the partial draft flag.
+
+To exercise long sessions in real elapsed time, use the offline Realtime harness. Keep Windows awake. If the test process stalls for five seconds, the run fails instead of sending a burst of synthetic input.
 
 ```powershell
 dotnet run --project tests/ADsum.LiveHarness -c Release -- --soak-minutes 90

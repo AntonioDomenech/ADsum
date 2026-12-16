@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Threading.Channels;
 using NAudio.Wave;
 
@@ -25,7 +24,8 @@ internal sealed class LiveAudioFeed
 
     private readonly Channel<Packet> _input;
     private readonly Channel<LiveFrame> _output;
-    private readonly Stopwatch _clock = new();
+    private RecordingClock? _clock;
+    private bool _ownsClock;
     private int _gaps;
     private int _ended;
 
@@ -49,11 +49,13 @@ internal sealed class LiveAudioFeed
     }
 
     internal ChannelReader<LiveFrame> Frames => _output.Reader;
-    internal bool HasGaps => Volatile.Read(ref _gaps) != 0;
+    internal bool HasGaps => Volatile.Read(ref _gaps) != 0 || _clock?.Interrupted == true;
 
-    internal void Start()
+    internal void Start(RecordingClock? recordingClock = null)
     {
-        _clock.Start();
+        _ownsClock = recordingClock is null;
+        _clock = recordingClock ?? new RecordingClock();
+        if (_ownsClock) _clock.Start();
         _ = Task.Run(MixAsync);
     }
 
@@ -76,7 +78,8 @@ internal sealed class LiveAudioFeed
     {
         if (Interlocked.Exchange(ref _ended, 1) == 0)
         {
-            _clock.Stop();
+            // A conversion or network error must never stop the WAV timeline.
+            if (_ownsClock) _clock?.Dispose();
             _input.Writer.TryComplete();
         }
     }
@@ -94,7 +97,7 @@ internal sealed class LiveAudioFeed
         {
             do
             {
-                var elapsed = (long)(_clock.Elapsed.TotalSeconds * LiveFrame.Rate);
+                var elapsed = (long)(_clock!.Elapsed.TotalSeconds * LiveFrame.Rate);
                 if (mixer.SkipClockJump(elapsed))
                 {
                     MarkGap();

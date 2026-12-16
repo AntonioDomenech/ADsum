@@ -13,6 +13,8 @@ Extract the ZIP into a new location. Open **ADsum-5.0.0 → ADsum5.exe**. The Wi
 3. **Stop recording** saves a WAV and any live draft. ADsum makes an MP3 in the background. Choose a speaker model and **Transcribe**. You can search the result with **Ctrl+F**, play from a timestamp and generate minutes.
 4. Open **Library → ADsum 4.1 · read-only** to review earlier meetings in place. **General** can load spelling terms for review or copy a saved key on request. No original audio is migrated.
 
+Minimizing is fine. Keep Windows awake while recording. A long pause or disconnected device can leave gaps. If you see an interruption warning, check the two meters and play the saved file.
+
 ### Privacy and transcription
 
 Recording and local Whisper + Pyannote work without an OpenAI key. A compatible 4.1 speech runtime can be reused. For an entirely local session, skip cloud features and use a local storage location.

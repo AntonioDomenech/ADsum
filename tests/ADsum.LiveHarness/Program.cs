@@ -35,6 +35,7 @@ foreach (var value in new[] { "minimal", "low", "medium", "invalid" })
 Console.WriteLine("PASS caption speed and safe default");
 MixOnOneTimeline();
 AdditionalFormatsAndSuspend();
+await ResumeLiveAudioAsync();
 OrderAndReplaceTurns();
 OrderLateCommitChain();
 CheckRequestErrors();
@@ -186,6 +187,47 @@ static void OrderAndReplaceTurns()
     var partial = transcript.Snapshot();
     Check(partial.IsPartial && partial.Lines[2].Timestamp == "01:30:00", "session isolation or hour rollover");
     Console.WriteLine("PASS incremental text, reordered completions, duplicate events, failed items, 90-minute timestamps");
+}
+
+async Task ResumeLiveAudioAsync()
+{
+    var time = new SessionClock();
+    using var clock = new RecordingClock(time);
+    clock.Start();
+    var feed = new LiveAudioFeed();
+    feed.Start(clock);
+    var (client, server) = await SocketPairAsync();
+    using var peer = server;
+    using var live = new OpenAiLiveTranscription(feed, _ => Task.FromResult(client));
+    await HandshakeAsync(peer);
+    var format = new WaveFormat(24000, 16, 1);
+    var before = ConstantPcm(6000, 8000);
+    var after = ConstantPcm(6000, -8000);
+    feed.Capture(before, before.Length, format, 0);
+    time.Advance(TimeSpan.FromMilliseconds(250));
+    Check(clock.Elapsed.TotalMilliseconds == 250 && !feed.HasGaps, "clock before sleep");
+    time.Advance(TimeSpan.FromHours(4));
+    Check(clock.Elapsed.TotalMilliseconds == 250 && feed.HasGaps, "suspension went unnoticed");
+    feed.Capture(after, after.Length, format, before.Length);
+    time.Advance(TimeSpan.FromMilliseconds(250));
+    var finish = live.FinishAsync();
+    feed.Complete();
+    for (var n = 0; n < 10; n++)
+    {
+        var audio = await ReadAsync(peer);
+        Check(audio.GetProperty("type").GetString() == "input_audio_buffer.append", "missing audio after pause");
+        var pcm = audio.GetProperty("audio").GetBytesFromBase64();
+        Check(BinaryPrimitives.ReadInt16LittleEndian(pcm) == (n < 5 ? 5999 : -5999),
+            "replayed silence or lost speech after pause");
+    }
+    Check((await ReadAsync(peer)).GetProperty("type").GetString() == "input_audio_buffer.commit", "burst after resume");
+    await SendAsync(peer, """{"type":"input_audio_buffer.committed","item_id":"a","previous_item_id":null}""");
+    await SendAsync(peer, """{"type":"conversation.item.input_audio_transcription.completed","item_id":"a","transcript":"Before and after."}""");
+    var draft = await finish.WaitAsync(token);
+    Check(draft.IsPartial && draft.Lines.Single().Text == "Before and after.", "missing warning or final turn");
+    time.Advance(TimeSpan.FromSeconds(1));
+    Check(clock.Elapsed.TotalMilliseconds == 1500, "ending live audio stopped local recording");
+    Console.WriteLine("PASS four-hour suspension, exact live audio on both sides, partial draft, independent local clock");
 }
 
 async Task<LiveDraft> StreamBeforeStopAsync()
@@ -500,6 +542,8 @@ async Task SoakAsync(int minutes)
         {
             for (var n = 0; n < total; n++)
             {
+            Check(watch.ElapsedMilliseconds - n * 50L < 5000,
+                "The test process paused for five seconds or more. Repeat the elapsed test with Windows awake.");
                 var bytes = n % 80 < 68 ? block : silence;
                 writer.Write(bytes, 0, bytes.Length);
                 feed.Capture(bytes, bytes.Length, samples, (long)n * bytes.Length);

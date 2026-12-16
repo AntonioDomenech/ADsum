@@ -110,7 +110,7 @@ public sealed class MeetingDeletionService
     public static MeetingFileParts Classify(string fileName)
     {
         var name = fileName.ToLowerInvariant();
-        if (name is "recording.wav" or "mixed.wav" or "microphone.wav" or "system.wav" ||
+        if (name is "recording.wav" or "mixed.wav" or "microphone.wav" or "system.wav" or MeetingArtifactStore.WarningFileName ||
             name.StartsWith("recording-", StringComparison.Ordinal) &&
             (name.EndsWith(".wav", StringComparison.Ordinal) || name.EndsWith(".mp3", StringComparison.Ordinal)))
             return MeetingFileParts.Audio;

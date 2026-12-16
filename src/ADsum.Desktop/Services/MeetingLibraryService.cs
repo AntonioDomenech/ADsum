@@ -88,6 +88,7 @@ public sealed partial class MeetingLibraryService
             versions.FirstOrDefault()?.Path, notes, versions)
         {
             HasUnmixedAudio = hasTracks && recording is null,
+            CaptureInterrupted = Find(MeetingArtifactStore.WarningFileName) is not null,
             IsEmpty = files.Length == 0,
             PersonalCaptureCount = captures,
             HasPersonalDraft = draft

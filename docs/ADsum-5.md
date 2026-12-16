@@ -11,6 +11,8 @@
 
 ADsum 5 uses `%LOCALAPPDATA%\ADsum5`. The earlier profile stays under `%LOCALAPPDATA%\ADsum`. Opening the earlier library leaves its files in place. Edits, deletion, compression and cloud processing are disabled there. A file opened in another program can still be changed by that program. To go back, finish saving and close ADsum 5. Open ADsum 4.1 as usual. Keep both data folders. They are independent.
 
+**Keep Windows awake during a recording.** Minimizing ADsum is fine. If Windows sleeps, speech during sleep cannot be recovered. ADsum detects long pauses, skips the missing time and warns you in the recording view and Library. Check both meters when you return. If a device stopped, save what you have, reconnect it and start a new recording.
+
 ## Notes, screenshots and review
 
 - **Save note** keeps a note with its recording time. An unfinished draft is saved locally. Use the screenshot control to select a region, or press **Esc** to cancel. Check that the selected area is safe to keep.

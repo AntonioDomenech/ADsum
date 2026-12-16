@@ -287,6 +287,7 @@ public partial class MainWindow
         if (item.HasMinutes) details += "   ·   Minutes";
         if (item.PersonalCaptureCount > 0 || item.HasPersonalDraft) details += "   ·   My notes";
         if (item.HasCompressedRecording) details += "   ·   MP3";
+        if (item.CaptureInterrupted) details += "\nRecording interrupted. Some audio may be missing.";
         LibraryDetailsText.Text = busy ? $"{details}\n{job!.Status}" : details;
         LibraryOpenFolderButton.IsEnabled = true;
         LibraryOpenRecordingButton.IsEnabled = _phase == RecorderPhase.Idle && !busy && _deleting is null &&

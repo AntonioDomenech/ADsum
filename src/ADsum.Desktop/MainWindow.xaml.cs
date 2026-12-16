@@ -442,7 +442,8 @@ public partial class MainWindow : Window
         ReviewTabs.SelectedIndex = 0;
         ResultText.Text = result.Name;
         ResultText.ToolTip = result.SessionDirectory;
-        TranscriptStateText.Text = editingNotes || _recorder.CaptureWarning is null ? message : "A device disconnected. Check the saved audio.";
+        TranscriptStateText.Text = !editingNotes && _recorder.SavedWarning is { } warning
+            ? warning : message;
         ReviewSearch.Load(_hasLiveText ? draft!.ToText() :
             "Choose a model below to create a speaker transcript from the saved audio.", _hasLiveText);
         MinutesBox.Text = "Create minutes from a saved transcript using OpenAI.";
