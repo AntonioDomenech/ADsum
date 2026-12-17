@@ -72,9 +72,16 @@ public sealed class MossTranscriptionService : IDisposable
         return new SpeakerTimeline(coverage.CoveredUntil, result.SpeakerTurns, result.OverlapTurns);
     }
 
+    internal async Task<string> ReadTitleSampleAsync(string wavPath, CancellationToken token)
+    {
+        var result = await ProcessAsync(wavPath, null, token, null, null,
+            speakersOnly: false, titleSample: true).ConfigureAwait(false);
+        return result.TitleSample ? result.SampleText ?? "" : "";
+    }
+
     private async Task<LocalSpeechWorkerResult> ProcessAsync(
         string audioPath, IProgress<string>? progress, CancellationToken cancellationToken,
-        string? diagnosticsPath, IReadOnlyList<string>? generalTerms, bool speakersOnly)
+        string? diagnosticsPath, IReadOnlyList<string>? generalTerms, bool speakersOnly, bool titleSample = false)
     {
         ThrowIfDisposed();
         if (speakersOnly && progress is not null) progress = new SpeakerProgress(progress);
@@ -87,15 +94,16 @@ public sealed class MossTranscriptionService : IDisposable
         var requestId = Guid.NewGuid().ToString("N");
         var jobDirectory = Path.Combine(AppPaths.Temporary, "LocalSpeech", requestId);
         var outputPath = Path.Combine(jobDirectory, "result.json");
-        var checkpointDirectory = speakersOnly ? jobDirectory : CheckpointDirectoryFor(fullAudioPath);
+        var useCheckpoint = !speakersOnly && !titleSample;
+        var checkpointDirectory = useCheckpoint ? CheckpointDirectoryFor(fullAudioPath) : jobDirectory;
         var completed = false;
         try
         {
             Directory.CreateDirectory(jobDirectory);
-            if (!speakersOnly) Directory.CreateDirectory(checkpointDirectory);
+            if (useCheckpoint) Directory.CreateDirectory(checkpointDirectory);
             var workerAudioPath = PrepareWorkerAudio(fullAudioPath, jobDirectory, progress);
             var request = BuildRequest(requestId, workerAudioPath, outputPath, checkpointDirectory,
-                generalTerms, speakersOnly);
+                generalTerms, speakersOnly, titleSample);
             using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, _shutdown.Token);
 
@@ -157,7 +165,7 @@ public sealed class MossTranscriptionService : IDisposable
         finally
         {
             TryDeleteDirectory(jobDirectory);
-            if (completed && !speakersOnly)
+            if (completed && useCheckpoint)
             {
                 TryDeleteDirectory(checkpointDirectory);
             }
@@ -237,6 +245,7 @@ public sealed class MossTranscriptionService : IDisposable
         startInfo.ArgumentList.Add(workerPath);
         // Older workers must fail closed instead of silently running Whisper.
         if (request.SpeakersOnly) startInfo.ArgumentList.Add("--speakers-only");
+        if (request.TitleSample) startInfo.ArgumentList.Add("--title-sample");
         // The Windows venv launcher can put Python in a separate job before
         // ADsum can contain it. Start CPython with the same venv identity.
         if (Path.GetFileName(pythonPath).Equals("python.exe", StringComparison.OrdinalIgnoreCase) &&
@@ -659,7 +668,8 @@ public sealed class MossTranscriptionService : IDisposable
         string outputPath,
         string checkpointDirectory,
         IReadOnlyList<string>? generalTerms,
-        bool speakersOnly)
+        bool speakersOnly,
+        bool titleSample)
     {
         var batchSize = speakersOnly ? DefaultBatchSize : ReadIntegerSetting(
             "ADSUM_LOCAL_SPEECH_BATCH_SIZE",
@@ -679,11 +689,11 @@ public sealed class MossTranscriptionService : IDisposable
             OutputPath: outputPath,
             CheckpointDirectory: checkpointDirectory,
             Language: speakersOnly ? "auto" : LocalSpeechLanguage(),
-            Hotwords: speakersOnly ? [] : MergeHotwords(LocalSpeechHotwords(), generalTerms),
+            Hotwords: speakersOnly || titleSample ? [] : MergeHotwords(LocalSpeechHotwords(), generalTerms),
             AsrModelPath: speakersOnly ? null : ResolveModelPath(
                 "ADSUM_LOCAL_SPEECH_ASR_MODEL",
                 Path.Combine("Models", "FasterWhisper", "large-v3-turbo")),
-            DiarizationModelPath: ResolveModelPath(
+            DiarizationModelPath: titleSample ? null : ResolveModelPath(
                 "ADSUM_LOCAL_SPEECH_DIARIZATION_MODEL",
                 Path.Combine("Models", "Pyannote", "speaker-diarization-community-1"), speakersOnly),
             MockInference: ReadBooleanSetting(
@@ -696,8 +706,9 @@ public sealed class MossTranscriptionService : IDisposable
             VadFilter: !speakersOnly && ReadBooleanSetting(true, "ADSUM_LOCAL_SPEECH_VAD_FILTER"),
             WordTimestamps: !speakersOnly,
             RecordingComplete: true,
-            Resume: !speakersOnly,
-            SpeakersOnly: speakersOnly);
+            Resume: !speakersOnly && !titleSample,
+            SpeakersOnly: speakersOnly,
+            TitleSample: titleSample);
     }
 
     private static IReadOnlyList<string> MergeHotwords(
@@ -1188,7 +1199,8 @@ public sealed class MossTranscriptionService : IDisposable
         bool WordTimestamps,
         bool RecordingComplete,
         bool Resume,
-        bool SpeakersOnly);
+        bool SpeakersOnly,
+        bool TitleSample);
 
     private sealed class SpeakerProgress(IProgress<string> target) : IProgress<string>
     {
@@ -1214,6 +1226,8 @@ public sealed class MossTranscriptionService : IDisposable
     private sealed class LocalSpeechWorkerResult
     {
         public bool SpeakersOnly { get; set; }
+        public bool TitleSample { get; set; }
+        public string? SampleText { get; set; }
         public List<SpeakerInterval> SpeakerTurns { get; set; } = [];
         public List<OverlapInterval> OverlapTurns { get; set; } = [];
         public List<LocalSpeechSegment> Segments { get; set; } = new();

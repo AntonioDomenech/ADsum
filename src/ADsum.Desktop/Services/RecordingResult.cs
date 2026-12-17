@@ -22,4 +22,5 @@ public sealed record RecordingResult(
 {
     internal string? LiveDraftPath { get; init; }
     internal string? CompressedPath { get; init; }
+    internal bool NeedsTitle { get; init; } = MeetingArtifactStore.NeedsGeneratedTopic(Name);
 }

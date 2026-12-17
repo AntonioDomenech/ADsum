@@ -38,6 +38,7 @@ public partial class MainWindow
             ShowError(ex.Message, "Could not save live transcription setting");
         }
         LiveToggle.IsChecked = _hasKey && _settings.LiveTranscription;
+        UpdateAfterStopHint();
         UpdateLivePane();
     }
 

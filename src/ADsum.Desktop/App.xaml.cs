@@ -79,7 +79,14 @@ public partial class App : Application
             return;
         }
 
-        new MainWindow().Show();
+        var window = new MainWindow();
+        if (HasArgument(e.Args, "--start-minimized"))
+        {
+            // An upgrade can restore the recorder without taking focus.
+            window.ShowActivated = false;
+            window.WindowState = WindowState.Minimized;
+        }
+        window.Show();
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -245,7 +252,13 @@ public partial class App : Application
                 item.MinutesPath,
                 new TrackMetrics(null, TimeSpan.Zero, 0, 0),
                 new TrackMetrics(null, TimeSpan.Zero, 0, 0),
-                mixedMetrics);
+                mixedMetrics)
+            {
+                NeedsTitle = item.NeedsTitle,
+                CompressedPath = item.CompressedRecordingPath,
+                LiveDraftPath = item.TranscriptVersions.FirstOrDefault(v =>
+                    v.ModelId == TranscriptionModelCatalog.LiveDraftId)?.Path
+            };
 
             var settings = new SettingsStore();
             var model = TranscriptionModelCatalog.Resolve(ArgValue(args, "--model") ?? settings.SelectedTranscriptionModel.Id);
@@ -277,50 +290,26 @@ public partial class App : Application
                 diagnosticsPath: diagnosticsPath);
             var transcript = run.Text;
 
-            string? generatedTopic = null;
-            var namedLocally = false;
-            if (MeetingArtifactStore.NeedsGeneratedTopic(source.Name))
-            {
-                if (!model.RequiresOpenAiKey || settings.UseLocalTopicNaming)
-                {
-                    generatedTopic = MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
-                    namedLocally = true;
-                }
-                else
-                {
-                    try
-                    {
-                        generatedTopic = await new OpenAiMeetingMinutesService().CreateTopicAsync(
-                            transcript,
-                            settings.OpenAiKey,
-                            settings.NotesModel);
-                    }
-                    catch
-                    {
-                        generatedTopic = MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
-                        namedLocally = true;
-                    }
-                }
-            }
-
+            var titleKey = model.RequiresOpenAiKey && !settings.UseLocalTopicNaming ? settings.OpenAiKey : null;
+            var titled = await new OpenAiMeetingMinutesService().NameFromTranscriptAsync(
+                source, transcript, titleKey, settings.TitleModel, progress);
             var saved = MeetingArtifactStore.SaveTranscript(
-                source,
+                titled,
                 transcript,
                 model,
                 run.CompressedAudioPath,
-                settings.GeneralTerms,
-                generatedTopic);
+                settings.GeneralTerms);
             var payload = new
             {
                 ok = true,
                 sessionDirectory = saved.SessionDirectory,
                 recordingPath = saved.MixedPath,
                 transcriptPath = saved.TranscriptPath,
-                compressedAudioPath = run.CompressedAudioPath,
+                compressedAudioPath = Path.Combine(saved.SessionDirectory, AudioCompressionService.CompressedFileName),
                 transcriptionModel = model.Id,
                 diagnosticsPath,
                 topic = saved.Name,
-                topicNamedLocally = namedLocally,
+                topicNamedLocally = source.NeedsTitle && titled.NeedsTitle && source.Name != titled.Name,
                 startedAt = saved.StartedAt,
                 durationSeconds = saved.Duration.TotalSeconds
             };

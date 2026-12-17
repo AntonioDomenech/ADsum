@@ -50,6 +50,8 @@ public sealed partial class MeetingLibraryService
         var (startedAt, topic) = ParseFolderName(directory.Name);
         var files = directory.GetFiles().Where(f => (f.Attributes & FileAttributes.ReparsePoint) == 0)
             .OrderByDescending(file => file.LastWriteTimeUtc).ToArray();
+        var title = IsReadOnly ? null : MeetingTitle.Read(files.FirstOrDefault(file =>
+            file.Name.Equals(MeetingTitle.FileName, StringComparison.OrdinalIgnoreCase)));
         string? Find(string name) =>
             files.FirstOrDefault(file => file.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.FullName;
         string? Match(string prefix, string suffix) =>
@@ -83,10 +85,11 @@ public sealed partial class MeetingLibraryService
             return null;
 
         return new MeetingLibraryItem(
-            topic, directory.FullName, startedAt, directory.LastWriteTime,
+            title?.Text ?? topic, directory.FullName, startedAt, directory.LastWriteTime,
             recording, ReadRecordingDuration(recording), compressed,
             versions.FirstOrDefault()?.Path, notes, versions)
         {
+            NeedsTitle = title?.Provisional ?? MeetingArtifactStore.NeedsGeneratedTopic(topic),
             HasUnmixedAudio = hasTracks && recording is null,
             CaptureInterrupted = Find(MeetingArtifactStore.WarningFileName) is not null,
             IsEmpty = files.Length == 0,

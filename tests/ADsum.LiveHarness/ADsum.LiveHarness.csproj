@@ -12,6 +12,7 @@
     <PackageReference Include="NAudio" Version="2.3.0" />
     <Compile Include="$(Services)/Live/*.cs" Link="Live/%(Filename)%(Extension)" />
     <Compile Include="$(Services)/RecordingClock.cs" Link="Services/RecordingClock.cs" />
+    <Compile Include="$(Services)/MeetingTitle.cs" Link="Services/MeetingTitle.cs" />
     <Compile Include="$(Services)/OpenAiRequestException.cs" Link="Services/OpenAiRequestException.cs" />
     <Compile Include="$(Services)/AppPaths.cs;$(Services)/SpeakerLabeler.cs;$(Services)/MeetingLibrary*.cs;$(Services)/MeetingTopicFallback.cs;$(Services)/MeetingArtifactStore.cs;$(Services)/MeetingTextFile.cs;$(Services)/AudioCompressionService.cs;$(Services)/RecordingResult.cs;$(Services)/TranscriptVersion.cs;$(Services)/TranscriptionModelOption.cs" Link="Services/%(Filename)%(Extension)" />
   </ItemGroup>

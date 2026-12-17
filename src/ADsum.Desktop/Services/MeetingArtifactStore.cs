@@ -43,7 +43,7 @@ public static class MeetingArtifactStore
             : body;
     }
 
-    internal static RecordingResult SaveLiveDraft(RecordingResult result, LiveDraft draft, bool allowRename = true)
+    internal static RecordingResult SaveLiveDraft(RecordingResult result, LiveDraft draft)
     {
         AppPaths.RequireWritable(result.SessionDirectory);
         var text = draft.ToText(includeTiming: true);
@@ -52,11 +52,10 @@ public static class MeetingArtifactStore
             return result;
         }
 
-        var name = allowRename && NeedsGeneratedTopic(result.Name)
-            ? MeetingTopicFallback.FromTranscript(text, result.StartedAt)
-            : result.Name;
+        // Make the words durable immediately. The naming job runs after capture
+        // is released, independently of the full transcription.
         var header = new StringBuilder()
-            .AppendLine($"# Live transcript — {name}")
+            .AppendLine($"# Live transcript — {result.Name}")
             .AppendLine()
             .AppendLine($"Recorded: {result.StartedAt:yyyy-MM-dd HH:mm}")
             .AppendLine($"Transcription model: {draft.Model}")
@@ -67,12 +66,44 @@ public static class MeetingArtifactStore
             .AppendLine().AppendLine("## Transcript").AppendLine();
         var path = Path.Combine(result.SessionDirectory, LiveDraftFileName);
         path = MeetingTextFile.SaveVersion(path, header.AppendLine(text).ToString());
-        result = result with { TranscriptPath = path, LiveDraftPath = path };
-        if (name != result.Name)
+        return result with { TranscriptPath = path, LiveDraftPath = path };
+    }
+
+    internal static RecordingResult ApplyTitle(RecordingResult result, MeetingTitle title, bool allowRename = true)
+    {
+        AppPaths.RequireWritable(result.SessionDirectory);
+        var oldName = result.Name;
+        if (allowRename)
         {
-            result = MoveToTopicDirectory(result, name);
+            if (oldName != title.Text) result = MoveToTopicDirectory(result, title.Text);
+            result = RenameRecordingForTopic(result);
         }
-        return RenameRecordingForTopic(result);
+        result = result with { Name = title.Text, NeedsTitle = title.Provisional };
+        // A locked folder must not lose the display name. Conversely, an
+        // unavailable metadata file must never cost us the actual transcript.
+        try { title.Save(result.SessionDirectory); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        if (oldName != title.Text && result.LiveDraftPath is { } path &&
+            string.Equals(Path.GetDirectoryName(path), result.SessionDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                AppPaths.RequireWritable(path);
+                var previous = $"# Live transcript — {oldName}";
+                var text = File.ReadAllText(path);
+                var lineEnd = text.IndexOfAny(['\r', '\n']);
+                // Only update our own unedited heading. Preserve the words,
+                // timestamps, partial warning and version ordering.
+                if (lineEnd == previous.Length && text.StartsWith(previous, StringComparison.Ordinal))
+                {
+                    var written = File.GetLastWriteTimeUtc(path);
+                    MeetingTextFile.Replace(path, $"# Live transcript — {title.Text}" + text[lineEnd..], Encoding.UTF8);
+                    File.SetLastWriteTimeUtc(path, written);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return result;
     }
 
     internal static RecordingResult SaveLiveSpeakers(RecordingResult result, LabeledLiveText labeled)
@@ -116,7 +147,7 @@ public static class MeetingArtifactStore
         AppPaths.RequireWritable(result.SessionDirectory);
         if (!string.IsNullOrWhiteSpace(generatedTopic))
         {
-            result = MoveToTopicDirectory(result, generatedTopic.Trim());
+            result = ApplyTitle(result, new MeetingTitle(generatedTopic.Trim()));
         }
 
         result = RenameRecordingForTopic(result);
@@ -134,10 +165,8 @@ public static class MeetingArtifactStore
     public static RecordingResult SaveMinutes(RecordingResult result, string minutesMarkdown)
     {
         AppPaths.RequireWritable(result.SessionDirectory);
-        var topic = NeedsGeneratedTopic(result.Name)
-            ? ExtractMarkdownTitle(minutesMarkdown) ?? result.Name
-            : result.Name;
-        result = MoveToTopicDirectory(result, topic);
+        if (result.NeedsTitle && NeedsGeneratedTopic(result.Name) && ExtractMarkdownTitle(minutesMarkdown) is { Length: > 0 } topic)
+            result = ApplyTitle(result, new MeetingTitle(topic));
         result = RenameRecordingForTopic(result);
         var path = Path.Combine(result.SessionDirectory, NotesFileNameForTopic(result.Name));
         path = MeetingTextFile.SaveVersion(path, minutesMarkdown.Trim() + Environment.NewLine);
@@ -259,7 +288,7 @@ public static class MeetingArtifactStore
         var target = UniqueDirectory(parent, $"{stamp}-{slug}", result.SessionDirectory);
         if (SamePath(target, result.SessionDirectory))
         {
-            return result;
+            return result with { Name = topic };
         }
 
         try

@@ -18,6 +18,11 @@ Directory.CreateDirectory(root);
 
 try
 {
+    if (args is ["--titles"])
+    {
+        await TitleChecks.RunAsync(root);
+        return;
+    }
     if (args is ["--check-windows-output"])
     {
         RouteChecks.CheckWindowsOutput();
@@ -62,6 +67,7 @@ try
     RecordingPauseChecks.Run(root);
     RunLibraryDurationChecks(root);
     RunDiarizedAlignmentChecks();
+    await TitleChecks.RunAsync(root);
     await OpenAiTranscriptionChecks.RunAsync(root);
     CaptureChecks.Run(root);
     DeletionChecks.Run(root);

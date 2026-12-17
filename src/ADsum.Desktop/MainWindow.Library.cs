@@ -316,6 +316,7 @@ public partial class MainWindow
             null, null, item.RecordingPath, transcriptPath, item.MinutesPath, empty, empty,
             new TrackMetrics(item.RecordingPath, duration, 0, 0))
         {
+            NeedsTitle = item.NeedsTitle,
             LiveDraftPath = LivePath(item, transcriptPath),
             CompressedPath = item.CompressedRecordingPath
         };

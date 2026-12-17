@@ -2,19 +2,23 @@
 
 ADsum records your microphone and the sound you hear on Windows. You can follow live captions, keep timestamped notes, review speakers alongside the audio and create meeting minutes. The repository also contains a separate Python recorder and CLI.
 
-## ADsum 5.2.1 for Windows
+## ADsum 5.2.2 for Windows
 
-[Download for Windows x64](https://github.com/AntonioDomenech/ADsum/releases/download/v5.2.1/ADsum-v5.2.1-windows-x64.zip) · [SHA-256](https://github.com/AntonioDomenech/ADsum/releases/download/v5.2.1/ADsum-v5.2.1-windows-x64.zip.sha256) · [Previous stable release (5.2.0)](https://github.com/AntonioDomenech/ADsum/releases/tag/v5.2.0)
+[Download for Windows x64](https://github.com/AntonioDomenech/ADsum/releases/download/v5.2.2/ADsum-v5.2.2-windows-x64.zip) · [SHA-256](https://github.com/AntonioDomenech/ADsum/releases/download/v5.2.2/ADsum-v5.2.2-windows-x64.zip.sha256) · [Previous stable release (5.2.1)](https://github.com/AntonioDomenech/ADsum/releases/tag/v5.2.1)
 
-**New in 5.2.1** · **Pause** stops both audio sources and freezes the timer. **Resume** continues the same recording without the break. **Stop recording** finishes the meeting, even while paused.
+**New in 5.2.2** · Leave **Meeting title** blank for an automatic title after Stop. ADsum looks for a specific name and a recognizable detail, such as **Northwind invoice import errors**. A title you type always wins. The Library keeps acronyms and shows up to two lines per title.
 
-**Transcribe on stop** is on by default. Check the model beside the switch before recording. New profiles use **OpenAI GPT Transcribe + Diarization**. It sends audio to OpenAI for two paid passes, one for words and one for speaker labels. Upgrades keep a previously selected model. Choose another model here or in **General** to use it automatically for future recordings. Turn the switch off to save audio and any live draft without automatic processing. **Test audio** always stays local.
+**Pause** stops both audio sources and freezes the timer. **Resume** continues the same recording without the break. **Stop recording** finishes the meeting, even while paused.
+
+**Transcribe on stop** is on by default. Check the model beside the switch before recording. New profiles use **OpenAI GPT Transcribe + Diarization**. It sends audio to OpenAI for two paid passes, one for words and one for speaker labels. Upgrades keep a previously selected model. Choose another model here or in **General** to use it automatically for future recordings. Turn the switch off to skip the full transcript. Automatic titles still work. **Test audio** always stays local.
 
 **System audio → Automatic (follow Windows)** checks your Windows output when you start recording and follows changes during the meeting. You can connect headphones after opening ADsum or switch to speakers while the headphones stay connected.
 
 **New in 5.1** · Switch from a headset to the laptop and back during one recording. Add speaker labels locally to live text without another transcription.
 
-Extract the ZIP into a new location. Open **ADsum-5.2.1 → ADsum5.exe**. The Windows x64 runtime is included. This unsigned release uses the ADsum 5 profile at `%LOCALAPPDATA%\ADsum5`. Let any previous 5.x version finish saving, then close it before starting 5.2.1. Your 5.x settings and recordings carry over. The 4.1 profile stays separate.
+Extract the ZIP into a new location. Open **ADsum-5.2.2 → ADsum5.exe**. The Windows x64 runtime is included. This unsigned release uses the ADsum 5 profile at `%LOCALAPPDATA%\ADsum5`. Let any previous 5.x version finish saving, then close it before starting 5.2.2. Your 5.x settings and recordings carry over. The 4.1 profile stays separate.
+
+Use `ADsum5.exe --start-minimized` to reopen the recorder in the taskbar without interrupting other work.
 
 1. On **Record**, leave system audio on **Automatic (follow Windows)**. Select the headset microphone if you want ADsum to return to it after a disconnect. Run **Test audio** before a call. Leave live off for a local test.
 2. Select **Start recording**. Add personal notes, screenshots or attachments. If live transcription is enabled, choose **Pop out** for adjustable captions.
@@ -27,7 +31,9 @@ Minimizing is fine. Keep Windows awake while recording. Windows sleep or a disco
 
 ### Privacy and transcription
 
-Recording and local Whisper + Pyannote work without an OpenAI key. A compatible 4.1 speech runtime can be reused. For an entirely local session, disable live transcription and automatic transcription, skip cloud features and use a local storage location.
+**Automatic titles** use spoken text from the live draft or cloud transcript. Without a usable draft, installed local Whisper can read up to 90 seconds across the recording. **General → OpenAI titles from local clips** lets ADsum send just those words for a title, including when both transcription switches are off. This setting defaults to off. The title request never uploads audio. OpenAI charges separately for text generation. See [how titles work](docs/ADsum-5.md#automatic-titles).
+
+Recording and local Whisper + Pyannote work without an OpenAI key. A compatible 4.1 speech runtime can be reused. For an entirely local session, turn off live transcription and **General → OpenAI titles from local clips**. Use the local model or turn off **Transcribe on stop**. Skip cloud minutes and use a local storage location.
 
 **Live transcription** is off initially. It remembers your choice. When enabled it streams both audio sources to OpenAI using [Realtime transcription](https://developers.openai.com/api/docs/guides/realtime-transcription/) with `gpt-live-transcribe` or `gpt-realtime-whisper`. Obtain permission before recording or uploading. API charges apply. The 24 kHz mono PCM feed has a bounded queue. If the connection drops, recording continues and received text is saved separately as a partial draft. Live timestamps are approximate. Speaker labels are estimated after recording.
 
@@ -49,7 +55,7 @@ Build and verify a release with PowerShell.
 
 ```powershell
 .\scripts\build_windows.ps1
-Get-FileHash .\dist\ADsum-v5.2.1-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\dist\ADsum-v5.2.2-windows-x64.zip -Algorithm SHA256
 ```
 
 The build produces the ZIP and its `.sha256` file in `dist`. It validates the app version and an explicit list of allowed files. The archive includes a versioned top-level directory, the executable, local runtime setup files, the user guide, copy script and licenses. Downloaded models, credentials and meeting files are excluded.
@@ -182,7 +188,8 @@ Environment variables customise behaviour via `pydantic` settings (prefix `ADSUM
 - `ADSUM_DEFAULT_MIC_DEVICE`: Preferred microphone device identifier remembered between sessions.
 - `ADSUM_DEFAULT_SYSTEM_DEVICE`: Preferred system audio device identifier remembered between sessions.
 - `ADSUM_OPENAI_TRANSCRIPTION_MODEL`: Model used by the legacy Python CLI's optional OpenAI transcription backend. The Windows desktop app stores its selected model in `%LOCALAPPDATA%\ADsum5\settings.json` and exposes the choice in the Record, Library, and General tabs.
-- `ADSUM_OPENAI_NOTES_MODEL`: Model used for OpenAI meeting minutes. Defaults to `gpt-5.5`; use `gpt-5.4-mini` for lower-cost long-meeting notes.
+- `ADSUM_OPENAI_TITLE_MODEL` selects the Windows title model. It falls back to a configured notes model, then `gpt-5.4-mini`.
+- `ADSUM_OPENAI_NOTES_MODEL` selects the OpenAI meeting minutes model. It defaults to `gpt-5.5`. Use `gpt-5.4-mini` for lower-cost long-meeting notes.
 - `ADSUM_OPENAI_MINUTES_MODEL`: Alias for `ADSUM_OPENAI_NOTES_MODEL`.
 - `ADSUM_OPENAI_API_KEY`: Optional API key forwarded to the OpenAI client (falls back to `OPENAI_API_KEY`).
 - `ADSUM_OPENAI_MAX_UPLOAD_BYTES`: Maximum payload size used by the legacy Python CLI's optional OpenAI transcription backend.

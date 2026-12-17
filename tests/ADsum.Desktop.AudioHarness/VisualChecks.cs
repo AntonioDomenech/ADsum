@@ -490,6 +490,15 @@ internal static class VisualChecks
             return OpenAiTranscriptionChecks.Speech(model);
         }));
         typeof(TranscriptionRouter).GetField("_openAi", Instance)!.SetValue(router, new OpenAiTranscriptionService(http));
+        const string liveTitle = "Northwind API renewal and invoice import deadlines";
+        const string sampleTitle = "Mock transcription trial";
+        const string finalTitle = "ADsum and NORTHWIND introduction";
+        var rejectDraft = false;
+        using var titles = new TitleChecks.TitleHandler(input =>
+            input.Contains("Mock transcription") ? sampleTitle :
+            input.Contains("invoice") ? (rejectDraft ? "NO_TITLE" : liveTitle) : finalTitle);
+        using var titleClient = new System.Net.Http.HttpClient(titles);
+        Field("_minutes").SetValue(w, new OpenAiMeetingMinutesService(titleClient));
         var profile = (SettingsStore)Field("_settings").GetValue(w)!;
         profile.SaveOpenAiKey(ephemeral);
         Field("_hasKey").SetValue(w, true);
@@ -544,11 +553,86 @@ internal static class VisualChecks
             models.Take(2).Distinct().Count() != 2 || !models.Contains(TranscriptionModelCatalog.GptTranscribeId) ||
             models.Count(id => id == TranscriptionModelCatalog.Gpt4oTranscribeDiarizeId) != 2) throw new Exception("Wrong model sequence or saved selection.");
         Console.WriteLine("PASS WPF Stop with live draft, two GPT passes, changed model, disabled automation and saved settings");
+        if (titles.Inputs.Count != 0 || finalSettings.OpenAiSampleTitles)
+            throw new Exception("Typed titles used the API or saving a key enabled sample sharing.");
+
+        async Task<RecordingResult> SaveUntitled(bool withLive)
+        {
+            w.SessionNameBox.Clear();
+            await (Task)Call("StartAsync", false)!;
+            foreach (var device in devices.Opened.TakeLast(2)) device.Packet(2000)();
+            if (withLive)
+            {
+                var live = new OpenAiLiveTranscription(new LiveAudioFeed(), _ => throw new InvalidOperationException());
+                for (int i = 0; i < 200 && live.Status.Phase != LivePhase.Unavailable; i++) await Task.Delay(10);
+                live.Transcript.StartTurn(TimeSpan.Zero);
+                using var msg = System.Text.Json.JsonDocument.Parse(
+                    """{"type":"conversation.item.input_audio_transcription.completed","item_id":"a","transcript":"Like basically but good already. The Northwind API renewal and invoice import deadlines moved to June."}""");
+                live.Transcript.Apply(msg.RootElement);
+                Field("_live").SetValue(w, live);
+            }
+            await (Task)Call("StopRecordingAsync")!;
+            var saved = (RecordingResult)Field("_lastResult").GetValue(w)!;
+            if (w.ResultText.Text != saved.Name || !File.Exists(saved.MixedPath) ||
+                !File.Exists(Path.Combine(saved.SessionDirectory, AudioCompressionService.CompressedFileName)))
+                throw new Exception("Title processing lost the review screen or audio.");
+            return saved;
+        }
+
+        var draftOnly = await SaveUntitled(true);
+        if (draftOnly.Name != liveTitle || titles.Inputs.Count != 1 || draftOnly.TranscriptPath != draftOnly.LiveDraftPath ||
+            !File.ReadAllText(draftOnly.LiveDraftPath!).StartsWith("# Live transcript — " + liveTitle) || models.Count != 3)
+            throw new Exception("Live only did not create an AI title independently of full transcription.");
+        w.MainTabs.SelectedIndex = 1;
+        await WaitForPreview();
+        w.LibrarySearch.Text = "Northwind API";
+        await WaitForPreview();
+        if (w.LibraryList.Items.Count != 1 || w.LibraryTitleText.Text != liveTitle)
+            throw new Exception("The saved AI title is missing from Library search.");
+        await Shot("AI-title");
+        w.Width = 860; w.Height = 570;
+        await Shot("AI-title-compact");
+        w.Width = 1220; w.Height = 820;
+        w.LibrarySearch.Clear();
+        w.MainTabs.SelectedIndex = 0;
+        rejectDraft = true;
+        w.AutoToggle.IsChecked = true;
+        Call("AutoToggle_Click", w.AutoToggle, new RoutedEventArgs());
+        var repaired = await SaveUntitled(true);
+        if (titles.Inputs.Count != 3 || repaired.Name != finalTitle || !File.Exists(repaired.TranscriptPath) ||
+            !File.ReadAllText(repaired.LiveDraftPath!).StartsWith("# Live transcript — " + finalTitle) ||
+            !File.ReadAllText(repaired.TranscriptPath!).StartsWith("# Speaker Transcript - " + finalTitle))
+            throw new Exception("The full transcript failed to replace an unhelpful draft title.");
+        Console.WriteLine("PASS WPF manual names, live-only AI title, Library search and automatic title recovery from the full transcript");
+
+        if (Environment.GetEnvironmentVariable("ADSUM_TEST_SPEAKERS") == "1")
+        {
+            w.AutoToggle.IsChecked = false;
+            Call("AutoToggle_Click", w.AutoToggle, new RoutedEventArgs());
+            var mock = Environment.GetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE");
+            try
+            {
+                Environment.SetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE", "1");
+                var local = await SaveUntitled(false);
+                if (titles.Inputs.Count != 3 || local.TranscriptPath is not null || !local.NeedsTitle)
+                    throw new Exception("Local recording shared text without consent or created a transcript.");
+                w.SampleTitlesToggle.IsChecked = true;
+                Call("SampleTitlesToggle_Click", w.SampleTitlesToggle, new RoutedEventArgs());
+                var sample = await SaveUntitled(false);
+                if (!new SettingsStore(Path.Combine(root, "settings.json")).OpenAiSampleTitles || models.Count != 4 ||
+                    titles.Inputs.Count != 4 || !titles.Inputs.Last().EndsWith("Mock transcription") ||
+                    sample.Name != sampleTitle || sample.TranscriptPath is not null ||
+                    Directory.GetFiles(sample.SessionDirectory, "transcription*.md").Length != 0)
+                    throw new Exception("Audio-only title did not use only the opted-in Whisper sample.");
+                Console.WriteLine("PASS WPF both toggles off, explicit sample consent, text-only title and no extra transcript");
+            }
+            finally { Environment.SetEnvironmentVariable("ADSUM_LOCAL_SPEECH_MOCK_INFERENCE", mock); }
+        }
 
         var encode = new TaskCompletionSource<RecordingResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         Func<IProgress<string>, Task<RecordingResult>> wait = _ => encode.Task;
         var saving = (Task)Call("RunMeetingJobAsync", source, "Preparing MP3", wait,
-            (Action<RecordingResult>)(_ => { }), "Recording saved", false)!;
+            (Action<RecordingResult>)(_ => { }), "Recording saved", false, false)!;
         var closing = new System.ComponentModel.CancelEventArgs();
         Call("OnClosing", closing);
         if (saving.IsCompleted || !closing.Cancel || Field("_closeAfterSave").GetValue(w) is not true)

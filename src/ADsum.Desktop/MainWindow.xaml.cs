@@ -317,13 +317,14 @@ public partial class MainWindow : Window
         UpdateLivePane();
         RecordingResult? recording = null;
         LiveDraft? draft = null;
+        var canRename = false;
         try
         {
             // Final WAV mixing and metrics can take time on a long call.
             // Drain the socket concurrently, with a bounded wait for the last words.
             var mix = Task.Run(_recorder.Stop);
             var finalText = _live?.FinishAsync();
-            var canRename = FlushDraft();
+            canRename = FlushDraft();
             if (_editor is { IsAttaching: true } editor)
             {
                 try { await editor.PendingAttachment; }
@@ -343,9 +344,7 @@ public partial class MainWindow : Window
             {
                 try
                 {
-                    var original = recording;
-                    recording = await Task.Run(() => MeetingArtifactStore.SaveLiveDraft(original, draft, canRename));
-                    MoveCaptureSession(original.SessionDirectory, recording.SessionDirectory);
+                    recording = await Task.Run(() => MeetingArtifactStore.SaveLiveDraft(recording, draft));
                     message = draft.IsPartial
                         ? "Partial draft saved. Diarize only labels the available words."
                         : "Live draft saved. Choose Diarize only to label speakers.";
@@ -397,6 +396,9 @@ public partial class MainWindow : Window
 
         if (recording is not null)
         {
+            // Name the durable recording before launching a potentially long or
+            // unsuccessful full pass. No title job runs on Pause or Test audio.
+            recording = await NameRecordingAsync(recording, draft, canRename);
             if (automatic is null)
             {
                 await EnsureRecordingCompressedAsync(recording);
@@ -405,7 +407,8 @@ public partial class MainWindow : Window
             {
                 // A live draft offers local labeling for manual use. Stop always
                 // uses the chosen full model, which also prepares the MP3.
-                RecordModelCombo.SelectedItem = automatic;
+                if (SamePath(_lastResult?.SessionDirectory, recording.SessionDirectory))
+                    RecordModelCombo.SelectedItem = automatic;
                 await ProcessModelAsync(recording, automatic, automatic: true);
             }
         }
@@ -577,6 +580,7 @@ public partial class MainWindow : Window
         _editor?.SetBusy(_phase is RecorderPhase.Starting or RecorderPhase.Saving or RecorderPhase.Testing ||
             _deleting is not null || _editor.SessionDirectory is { } editing && _meetingJobs.ContainsKey(editing));
         LiveDelayChoice.IsEnabled = LiveModelChoice.IsEnabled = PreviousKeyButton.IsEnabled = idle && _ready;
+        SampleTitlesToggle.IsEnabled = idle && _ready && _hasKey && !_localTitlesOnly;
         PreviousTermsButton.IsEnabled = _ready;
         RecordButton.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
         StopButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;

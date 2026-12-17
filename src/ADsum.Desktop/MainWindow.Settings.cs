@@ -11,6 +11,7 @@ public partial class MainWindow
     private bool _hasKey;
     private bool _setupForLive;
     private bool _syncingModelSelection;
+    private bool _localTitlesOnly;
 
     private void ShowKeySetup(bool forLive)
     {
@@ -22,6 +23,11 @@ public partial class MainWindow
 
     private void UpdateKeyState()
     {
+        _localTitlesOnly = _settings.UseLocalTopicNaming;
+        SampleTitlesToggle.IsEnabled = _phase == RecorderPhase.Idle && _ready && _hasKey && !_localTitlesOnly;
+        SampleTitlesToggle.IsChecked = _settings.OpenAiSampleTitles;
+        if (_localTitlesOnly)
+            SampleTitlesHint.Text = "OpenAI titles are disabled by ADSUM_LOCAL_TOPIC_ONLY.";
         UpdateAfterStopHint();
         PreviousKeyButton.Visibility = _settings.HasSavedKey ? Visibility.Collapsed : Visibility.Visible;
         RemoveKeyButton.Visibility = _settings.HasSavedKey ? Visibility.Visible : Visibility.Collapsed;
@@ -136,6 +142,13 @@ public partial class MainWindow
         }
     }
 
+    private void SampleTitlesToggle_Click(object sender, RoutedEventArgs e)
+    {
+        try { _settings.SetOpenAiSampleTitles(SampleTitlesToggle.IsChecked == true); }
+        catch (Exception ex) { ShowError(ex.Message, "Could not save automatic title setting"); }
+        UpdateKeyState();
+    }
+
     private void AutoToggle_Click(object sender, RoutedEventArgs e)
     {
         try { _settings.SetAutoTranscribe(AutoToggle.IsChecked == true); }
@@ -150,11 +163,15 @@ public partial class MainWindow
     private void UpdateAfterStopHint()
     {
         var model = _settings.DesktopModel;
-        AfterStopHint.Text = !_settings.AutoTranscribe ? "Save audio and any live draft only." :
-            !model.RequiresOpenAiKey ? "Runs on this PC." :
+        var onlineTitle = _hasKey && !_localTitlesOnly && (_settings.LiveTranscription || _settings.OpenAiSampleTitles);
+        AfterStopHint.Text = !_settings.AutoTranscribe ? (onlineTitle ? "OpenAI title · No full transcript" : "Save audio and a local title.") :
+            !model.RequiresOpenAiKey ? (onlineTitle ? "Local transcript · OpenAI title" : "Runs on this PC.") :
             !_hasKey ? "Add an OpenAI key in General." :
             model.Id == TranscriptionModelCatalog.GptTranscribeId ? "Uploads to OpenAI · Two paid passes" :
             "Uploads to OpenAI · API charges apply";
+        AfterStopHint.ToolTip = onlineTitle
+            ? "An automatic title can send speech text to OpenAI. API charges apply. Enter a meeting title to skip this step."
+            : AfterStopHint.Text;
         AfterStopModel.ToolTip = model.Description;
     }
 

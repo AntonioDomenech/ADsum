@@ -43,6 +43,36 @@ public partial class MainWindow
         await ProcessModelAsync(source, model);
     }
 
+    private async Task<RecordingResult> NameRecordingAsync(RecordingResult source, LiveDraft? draft, bool canRename)
+    {
+        var savedMessage = TranscriptStateText.Text;
+        var named = source;
+        var allowSamples = _settings.OpenAiSampleTitles;
+        var key = source.NeedsTitle && !_settings.UseLocalTopicNaming && (draft is not null || allowSamples)
+            ? _settings.OpenAiKey : null;
+        var model = _settings.TitleModel;
+        await RunMeetingJobAsync(source, "Naming recording", async progress =>
+        {
+            if (!source.NeedsTitle)
+                return MeetingArtifactStore.ApplyTitle(source, new MeetingTitle(source.Name), canRename);
+
+            var words = draft is null ? "" : string.Join('\n', draft.Lines.Select(line => line.Text));
+            var fromLive = MeetingTopicFallback.HasSubject(words);
+            if (!fromLive && source.MixedPath is { } path)
+                words = await _transcription.ReadTitleSampleAsync(path, progress);
+
+            var title = await _minutes.SuggestTitleAsync(words, source.StartedAt,
+                fromLive || allowSamples ? key : null, model, progress, partial: fromLive && draft!.IsPartial);
+            return MeetingArtifactStore.ApplyTitle(source, title, canRename);
+        }, result =>
+        {
+            named = result;
+            if (ReplaceLastResult(source, result))
+                TranscriptStateText.Text = savedMessage;
+        }, savedMessage, naming: true);
+        return named;
+    }
+
     private async Task ProcessModelAsync(RecordingResult source, TranscriptionModelOption model, bool automatic = false)
     {
         if (model == TranscriptionModelCatalog.LiveSpeakers)
@@ -76,33 +106,18 @@ public partial class MainWindow
             }
             return;
         }
-        if (automatic && !_hasLiveText)
+        if (automatic && !_hasLiveText && SamePath(_lastResult?.SessionDirectory, source.SessionDirectory))
             ReviewSearch.Load("Transcribing the saved recording…", false);
-        var notesModel = _settings.NotesModel;
+        var titleModel = _settings.TitleModel;
         var generalTerms = _settings.GeneralTerms;
-        var localTitle = _settings.UseLocalTopicNaming || string.IsNullOrWhiteSpace(apiKey);
+        var titleKey = _settings.UseLocalTopicNaming ? null : apiKey;
         string transcript = "";
         await RunMeetingJobAsync(source, "Creating transcript", async progress =>
         {
             var run = await _transcription.TranscribeAsync(audioPath, model, generalTerms, apiKey, progress);
             transcript = run.Text;
-            string? topic = null;
-            if (MeetingArtifactStore.NeedsGeneratedTopic(source.Name))
-            {
-                if (!localTitle)
-                {
-                    try
-                    {
-                        topic = await _minutes.CreateTopicAsync(transcript, apiKey, notesModel, progress);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        progress.Report("Naming meeting locally");
-                    }
-                }
-                topic ??= MeetingTopicFallback.FromTranscript(transcript, source.StartedAt);
-            }
-            return MeetingArtifactStore.SaveTranscript(source, transcript, model, run.CompressedAudioPath, generalTerms, topic);
+            var titled = await _minutes.NameFromTranscriptAsync(source, transcript, titleKey, titleModel, progress);
+            return MeetingArtifactStore.SaveTranscript(titled, transcript, model, run.CompressedAudioPath, generalTerms);
         }, result => ShowCompletedTranscript(source, result, transcript.Trim(), $"Saved with {model.DisplayName}"),
             newRecording: automatic);
     }
@@ -179,7 +194,7 @@ public partial class MainWindow
 
     private async Task RunMeetingJobAsync(RecordingResult source, string operation,
         Func<IProgress<string>, Task<RecordingResult>> action, Action<RecordingResult> onSuccess,
-        string? savedMessage = null, bool newRecording = false)
+        string? savedMessage = null, bool newRecording = false, bool naming = false)
     {
         var key = source.SessionDirectory;
         // A library check takes a snapshot before a new recording exists.
@@ -199,7 +214,7 @@ public partial class MainWindow
         {
             if (_closed || !_meetingJobs.TryGetValue(key, out var current) || current != job) return;
             job.Status = message;
-            if (savedMessage is null && SamePath(_lastResult?.SessionDirectory, key))
+            if ((savedMessage is null || naming) && SamePath(_lastResult?.SessionDirectory, key))
             {
                 TranscriptStateText.Text = message;
             }
@@ -222,7 +237,12 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            if (savedMessage is not null)
+            if (naming)
+            {
+                if (SamePath(_lastResult?.SessionDirectory, key))
+                    TranscriptStateText.Text = $"{savedMessage} · Title unavailable";
+            }
+            else if (savedMessage is not null)
             {
                 if (SamePath(_lastResult?.SessionDirectory, key))
                 {

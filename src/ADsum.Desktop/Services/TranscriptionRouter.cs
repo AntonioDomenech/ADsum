@@ -95,6 +95,24 @@ public sealed class TranscriptionRouter : IDisposable
         return new TranscriptionRunResult(text, compressedPath, model);
     }
 
+    // This path has no audio upload and creates no transcript version. The
+    // caller decides separately whether it may share these words for a title.
+    internal async Task<string> ReadTitleSampleAsync(string path, IProgress<string> progress)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            progress.Report("Listening to short clips on this PC for a title");
+            return await _local.ReadTitleSampleAsync(path, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Optional speech runtime missing, silent, interrupted or unavailable.
+            // Saving audio and any requested full transcription must continue.
+            return "";
+        }
+    }
+
     public void Dispose() => _local.Dispose();
 }
 

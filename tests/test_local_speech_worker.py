@@ -545,6 +545,50 @@ def test_mock_cli_emits_compatible_ndjson_and_result(tmp_path: Path) -> None:
     assert payload["chunks"][0]["strategy"] == "full_file"
 
 
+def test_title_sampling_is_bounded_and_skips_speakers_and_checkpoints(tmp_path: Path, monkeypatch) -> None:
+    audio = tmp_path / "meeting.wav"
+    output = tmp_path / "result.json"
+    with wave.open(str(audio), "wb") as target:
+        target.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        for i in range(6):
+            target.writeframes(struct.pack("<h", i + 1) * (60 * 16000))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("A title sample tried to process the entire meeting or identify speakers")
+
+    for name in ("_speaker_pass", "_checkpoint_directory", "sha256_file"):
+        monkeypatch.setattr(worker, name, forbidden)
+    original = worker.MockAsrEngine.transcribe
+
+    def check_sample(engine, batch_size):
+        assert engine.wav_info.duration_seconds == 90
+        return original(engine, batch_size)
+
+    monkeypatch.setattr(worker.MockAsrEngine, "transcribe", check_sample)
+    sample = worker._sample_audio(audio, tmp_path / "preview.wav", worker.inspect_wav(audio))
+    with wave.open(str(sample), "rb") as wav:
+        for i in range(6):
+            assert wav.readframes(15 * 16000) == struct.pack("<h", i + 1) * (15 * 16000)
+    sample.unlink()
+    request = {"audioPath": str(audio), "outputPath": str(output), "titleSample": True, "mockInference": True}
+    result = worker.run_request(request, lambda _: None)
+    assert result["sampleText"] == "Mock transcription" and result["titleSample"]
+    assert "segments" not in result and "speakerTurns" not in result
+    assert set(tmp_path.iterdir()) == {audio, output}
+    with pytest.raises(worker.WorkerError, match="separate"):
+        worker.run_request({**request, "speakersOnly": True}, lambda _: None)
+
+
+def test_title_sampling_short_audio_and_silence(tmp_path: Path) -> None:
+    audio = tmp_path / "brief.wav"
+    _write_wav(audio, 2)
+    assert worker._sample_audio(audio, tmp_path / "unused.wav", worker.inspect_wav(audio)) == audio
+    result = worker.run_request(
+        {"audioPath": str(audio), "outputPath": str(tmp_path / "result.json"),
+         "titleSample": True, "mockInference": {"asrSegments": []}}, lambda _: None)
+    assert result["sampleText"] == ""
+
+
 def test_import_does_not_load_inference_frameworks() -> None:
     script = (
         "import importlib.util,sys;"

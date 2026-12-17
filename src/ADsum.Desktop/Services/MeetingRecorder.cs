@@ -34,6 +34,7 @@ public sealed class MeetingRecorder : IDisposable
     private LiveAudioFeed? _liveAudio;
     private DateTime _startedLocalTime;
     private string _sessionName = "";
+    private bool _needsTitle;
     private string _sessionDirectory = "";
     private long _microphoneTimelineBytes;
     private long _systemTimelineBytes;
@@ -89,7 +90,8 @@ public sealed class MeetingRecorder : IDisposable
             throw new InvalidOperationException("A recording is already active.");
         }
 
-        _sessionName = string.IsNullOrWhiteSpace(name) ? "Untitled meeting" : name.Trim();
+        _needsTitle = string.IsNullOrWhiteSpace(name);
+        _sessionName = _needsTitle ? "Untitled meeting" : name.Trim();
         _startedLocalTime = DateTime.Now;
         _sessionDirectory = CreateSessionDirectory(_sessionName, _startedLocalTime);
         Directory.CreateDirectory(_sessionDirectory);
@@ -200,7 +202,7 @@ public sealed class MeetingRecorder : IDisposable
             null,
             Channel(microphonePath),
             Channel(systemPath),
-            mixedMetrics);
+            mixedMetrics) { NeedsTitle = _needsTitle };
 
         _microphoneLevel.Update(0);
         _systemLevel.Update(0);

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ADsum.Desktop"
         xmlns:design="clr-namespace:ADsum.Desktop.Design"
-        Title="ADsum 5.2.1" Width="1220" Height="856" MinWidth="860" MinHeight="570"
+        Title="ADsum 5.2.2" Width="1220" Height="856" MinWidth="860" MinHeight="570"
         WindowStartupLocation="CenterScreen" Background="{StaticResource AppBackgroundBrush}"
         FontFamily="{StaticResource BrandFont}" Foreground="{StaticResource TextBrush}" FontSize="14"
         TextOptions.TextRenderingMode="Grayscale" UseLayoutRounding="True" FocusVisualStyle="{x:Null}">
@@ -170,8 +170,8 @@
                                                 <TextBlock Text="Meeting title" Style="{StaticResource Label}" />
                                                 <TextBlock Text="Optional" Margin="9,0,0,0" VerticalAlignment="Center" Style="{StaticResource Hint}" />
                                             </StackPanel>
-                                            <TextBox x:Name="SessionNameBox" Margin="0,8,0,19" Tag="Name this meeting" MaxLength="200"
-                                                     AutomationProperties.Name="Meeting title" ToolTip="Leave blank to name the meeting from its transcript." />
+                                            <TextBox x:Name="SessionNameBox" Margin="0,8,0,19" Tag="Auto-title after Stop" MaxLength="200"
+                                                     AutomationProperties.Name="Meeting title" ToolTip="Leave blank for an automatic title. Type a title here to keep it." />
 
                                             <DockPanel>
                                                 <ProgressBar x:Name="MicLevelBar" DockPanel.Dock="Right" AutomationProperties.Name="Microphone level" />
@@ -381,7 +381,7 @@
                                             </Button>
                                         </StackPanel>
                                         <StackPanel>
-                                            <TextBlock x:Name="ResultText" Style="{StaticResource Title}" />
+                                            <TextBlock x:Name="ResultText" TextWrapping="Wrap" LineHeight="25" MaxHeight="50" Style="{StaticResource Title}" />
                                             <TextBlock x:Name="TranscriptStateText" Style="{StaticResource Hint}" Margin="0,3,0,0" />
                                         </StackPanel>
                                     </DockPanel>
@@ -474,7 +474,8 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel>
-                                            <TextBlock Text="{Binding Topic}" FontSize="15" TextTrimming="CharacterEllipsis" Style="{StaticResource Label}" />
+                                            <TextBlock Text="{Binding Topic}" ToolTip="{Binding Topic}" FontSize="15" TextWrapping="Wrap"
+                                                       LineHeight="20" MaxHeight="40" TextTrimming="CharacterEllipsis" Style="{StaticResource Label}" />
                                             <DockPanel Margin="0,5,0,0">
                                                 <TextBlock DockPanel.Dock="Right" Text="{Binding LengthLabel}" Style="{StaticResource Hint}" />
                                                 <TextBlock Text="{Binding WhenLabel}" Style="{StaticResource Hint}" />
@@ -515,7 +516,7 @@
                                             <Path Style="{StaticResource Icon}" Data="{StaticResource FolderIcon}" />
                                         </Button>
                                     </StackPanel>
-                                    <TextBlock x:Name="LibraryTitleText" FontSize="24" Style="{StaticResource Title}" />
+                                    <TextBlock x:Name="LibraryTitleText" FontSize="23" TextWrapping="Wrap" LineHeight="30" MaxHeight="60" Style="{StaticResource Title}" />
                                 </DockPanel>
                                 <StackPanel Grid.Row="1" Margin="0,4,0,9">
                                     <TextBlock x:Name="LibraryDetailsText" Style="{StaticResource Hint}" />
@@ -639,7 +640,7 @@
                                         <Path Style="{StaticResource SectionIcon}" Data="{StaticResource KeyIcon}" />
                                         <TextBlock Text="OpenAI connection" Style="{StaticResource Title}" />
                                     </StackPanel>
-                                    <TextBlock Text="Cloud transcripts and minutes use your API key. Turn on live transcription to send audio during recording."
+                                    <TextBlock Text="Live and cloud transcripts can also supply text for automatic titles. OpenAI API charges apply."
                                                Style="{StaticResource Hint}" Margin="0,10,0,18" />
                                     <TextBlock Text="API key" Style="{StaticResource Label}" />
                                     <DockPanel Margin="0,8,0,8">
@@ -655,6 +656,13 @@
                                     <Button x:Name="PreviousKeyButton" Content="Copy saved key from 4.1" HorizontalAlignment="Left"
                                             Click="CopyPreviousKey_Click" Margin="0,8,0,0" ToolTip="Use the key saved for your Windows account. Live transcription stays off." />
                                     <TextBlock Text="Windows encrypts the saved key for your account." Style="{StaticResource Hint}" Margin="0,5,0,0" />
+                                    <Border Style="{StaticResource Rule}" Margin="0,14"/>
+                                    <CheckBox x:Name="SampleTitlesToggle" Style="{StaticResource Switch}" Click="SampleTitlesToggle_Click"
+                                              HorizontalAlignment="Left" AutomationProperties.Name="OpenAI titles from local clips">
+                                        <TextBlock Text="OpenAI titles from local clips" Style="{StaticResource Label}" Margin="0,0,12,0" />
+                                    </CheckBox>
+                                    <TextBlock x:Name="SampleTitlesHint" Style="{StaticResource Hint}" Margin="0,7,0,0"
+                                               Text="Without a live draft, local Whisper listens to up to 90 seconds. This sends only the words to OpenAI for a title. API charges apply." />
                                     <Border Style="{StaticResource Rule}" Margin="0,14"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -712,7 +720,7 @@
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Text="ADsum" FontSize="23" FontWeight="Bold" VerticalAlignment="Center" Margin="11,0,0,0" />
-                <TextBlock VerticalAlignment="Center" Text="5.2.1" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
+                <TextBlock VerticalAlignment="Center" Text="5.2.2" FontSize="22" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="3,0,0,0" />
             </StackPanel>
             <StackPanel x:Name="StatusPanel" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
                 <Ellipse x:Name="StateDot" Height="8" Width="8" Fill="{StaticResource SuccessBrush}" />

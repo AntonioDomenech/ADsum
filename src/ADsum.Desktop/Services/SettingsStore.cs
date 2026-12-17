@@ -21,6 +21,8 @@ public sealed class SettingsStore
     public string? OpenAiKey => Unprotect(_settings.OpenAiKey) ?? FindSetting("ADSUM_OPENAI_API_KEY", "OPENAI_API_KEY");
 
     public string NotesModel => FindSetting("ADSUM_OPENAI_NOTES_MODEL", "ADSUM_OPENAI_MINUTES_MODEL") ?? "gpt-5.5";
+    internal string TitleModel => FindSetting("ADSUM_OPENAI_TITLE_MODEL", "ADSUM_OPENAI_NOTES_MODEL",
+        "ADSUM_OPENAI_MINUTES_MODEL") ?? "gpt-5.4-mini";
 
     public TranscriptionModelOption SelectedTranscriptionModel =>
         TranscriptionModelCatalog.Resolve(_settings.TranscriptionModelId);
@@ -78,12 +80,17 @@ public sealed class SettingsStore
 
     public bool UseLocalTopicNaming => IsTruthy(FindSetting("ADSUM_LOCAL_TOPIC_ONLY"));
 
+    // A saved key alone never authorizes sharing speech from a local recording.
+    internal bool OpenAiSampleTitles => _settings.OpenAiSampleTitles && !UseLocalTopicNaming;
+    internal void SetOpenAiSampleTitles(bool enabled) => Save(_settings with { OpenAiSampleTitles = enabled });
+
     public void SaveOpenAiKey(string? key, bool enableLive = false)
     {
         Save(_settings with
         {
             OpenAiKey = string.IsNullOrWhiteSpace(key) ? null : Protect(key),
-            LiveTranscription = !string.IsNullOrWhiteSpace(key) && (enableLive || _settings.LiveTranscription)
+            LiveTranscription = !string.IsNullOrWhiteSpace(key) && (enableLive || _settings.LiveTranscription),
+            OpenAiSampleTitles = !string.IsNullOrWhiteSpace(key) && _settings.OpenAiSampleTitles
         });
     }
 
@@ -266,6 +273,7 @@ public sealed class SettingsStore
         public string? CaptionDelay { get; set; }
 
         public bool AutoTranscribe { get; set; } = true;
+        public bool OpenAiSampleTitles { get; set; }
         public string? TranscriptionModelId { get; set; }
 
         public List<string>? GeneralTerms { get; set; }

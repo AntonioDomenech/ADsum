@@ -402,6 +402,7 @@ void VerifyDraftAndLibrary(LiveDraft draft)
             null, null, path, null, null, metrics, metrics, metrics);
         Check(MeetingArtifactStore.SaveLiveDraft(source, new LiveDraft([], true)) == source, "empty file created");
         var result = MeetingArtifactStore.SaveLiveDraft(source, draft with { IsPartial = true });
+        Check(result.NeedsTitle && result.Name == source.Name, "draft locked in a title before AI naming");
         Check(File.Exists(result.MixedPath) && File.Exists(result.TranscriptPath), "draft or WAV lost on topic generation");
         var text = File.ReadAllText(result.TranscriptPath!);
         Check(text.Contains("Partial draft") && text.Contains("reunión.") && !text.Contains("Speaker A"), "draft provenance");
@@ -413,7 +414,7 @@ void VerifyDraftAndLibrary(LiveDraft draft)
         Check(meeting.TranscriptVersions.Count == 2 && meeting.TranscriptVersions.Any(v => v.ModelId == TranscriptionModelCatalog.LiveDraftId), "draft missing from library");
         Check(File.ReadAllText(result.TranscriptPath!) == text && File.Exists(final.TranscriptPath), "final overwrote draft");
         Check(new MeetingLibraryService().RootDirectory.EndsWith(Path.Combine("ADsum5", "Recordings")), "profile isolation");
-        Console.WriteLine("PASS draft metadata, automatic naming, separate speaker version, isolated library");
+        Console.WriteLine("PASS draft metadata, deferred naming, separate speaker version, isolated library");
     }
     finally
     {

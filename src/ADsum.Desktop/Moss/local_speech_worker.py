@@ -31,6 +31,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 import time
 import uuid
 import wave
@@ -266,6 +267,9 @@ def normalize_request(payload: Mapping[str, Any]) -> dict[str, Any]:
     speakers_only = payload.get("speakersOnly", False)
     if not isinstance(speakers_only, bool):
         raise WorkerError("invalid_request", "speakersOnly must be true or false.")
+    title_sample = payload.get("titleSample", False)
+    if not isinstance(title_sample, bool) or (title_sample and speakers_only):
+        raise WorkerError("invalid_request", "Title sampling is separate from speaker labeling.")
     protocol = payload.get("protocolVersion", PROTOCOL_VERSION)
     if protocol != PROTOCOL_VERSION:
         raise WorkerError(
@@ -375,6 +379,7 @@ def normalize_request(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "protocolVersion": PROTOCOL_VERSION,
         "speakersOnly": speakers_only,
+        "titleSample": title_sample,
         "requestId": request_id,
         "audioPath": audio_path,
         "outputPath": output_path,
@@ -1399,6 +1404,45 @@ def _speakers_only(
     return result
 
 
+def _sample_audio(audio: Path, destination: Path, info: WavInfo) -> Path:
+    """Keep up to six 15-second passages spread across the saved conversation."""
+    if info.duration_seconds <= 90:
+        return audio
+    frames = 15 * info.sample_rate
+    with wave.open(str(audio), "rb") as source, wave.open(str(destination), "wb") as target:
+        target.setparams(source.getparams())
+        for index in range(6):
+            middle = info.frame_count * (2 * index + 1) // 12
+            source.setpos(middle - frames // 2)
+            target.writeframesraw(source.readframes(frames))
+    return destination
+
+
+def _title_sample(
+    request: Mapping[str, Any], info: WavInfo, reporter: ProgressReporter, emit: EventSink
+) -> dict[str, Any]:
+    """Recognize only short excerpts. No diarization, checkpoint or Library transcript."""
+    with tempfile.TemporaryDirectory(dir=request["outputPath"].parent) as temp:
+        audio = _sample_audio(request["audioPath"], Path(temp) / "sample.wav", info)
+        sample = {**request, "audioPath": audio}
+        engine = (MockAsrEngine(sample, inspect_wav(audio)) if request["mockEnabled"]
+                  else FasterWhisperEngine(sample))
+        engine.load()
+        try:
+            speech, _, _ = _run_asr_with_fallback(engine, sample, reporter)
+        finally:
+            engine.unload()
+
+    result = {
+        "requestId": request["requestId"],
+        "titleSample": True,
+        "sampleText": " ".join(s["text"].strip() for s in speech["segments"]),
+    }
+    _atomic_write_json(request["outputPath"], result)
+    emit({"type": "completed", "requestId": request["requestId"], "resultPath": str(request["outputPath"])})
+    return result
+
+
 def run_request(raw_request: Mapping[str, Any], emit: EventSink = emit_ndjson) -> dict[str, Any]:
     job_started = time.monotonic()
     request = normalize_request(raw_request)
@@ -1422,6 +1466,8 @@ def run_request(raw_request: Mapping[str, Any], emit: EventSink = emit_ndjson) -
     wav_info = inspect_wav(request["audioPath"])
     if request["speakersOnly"]:
         return _speakers_only(request, wav_info, reporter, emit)
+    if request["titleSample"]:
+        return _title_sample(request, wav_info, reporter, emit)
     audio_sha256 = sha256_file(request["audioPath"])
     inspect_seconds = time.monotonic() - inspect_started
 
@@ -1687,6 +1733,7 @@ def _build_argument_parser() -> argparse.ArgumentParser:
         help="Path to a UTF-8 JSON request. Reads stdin when omitted.",
     )
     parser.add_argument("--speakers-only", action="store_true", help="Require a speaker-only request.")
+    parser.add_argument("--title-sample", action="store_true", help="Require a short title sample request.")
     return parser
 
 
@@ -1698,6 +1745,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         request_id = str(raw_request.get("requestId") or "") or None
         if args.speakers_only and raw_request.get("speakersOnly") is not True:
             raise WorkerError("invalid_request", "This job requires speakersOnly=true.")
+        if args.title_sample and raw_request.get("titleSample") is not True:
+            raise WorkerError("invalid_request", "This job requires titleSample=true.")
         run_request(raw_request)
         return 0
     except WorkerError as exc:

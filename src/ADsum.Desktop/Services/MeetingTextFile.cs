@@ -31,10 +31,10 @@ internal static class MeetingTextFile
         finally { File.Delete(staged); }
     }
 
-    internal static void Replace(string path, string content)
+    internal static void Replace(string path, string content, Encoding? encoding = null)
     {
         AppPaths.RequireWritable(path);
-        var staged = Stage(Path.GetDirectoryName(path)!, content, new UTF8Encoding(false));
+        var staged = Stage(Path.GetDirectoryName(path)!, content, encoding ?? new UTF8Encoding(false));
         try { File.Move(staged, path, overwrite: true); }
         finally { File.Delete(staged); }
     }

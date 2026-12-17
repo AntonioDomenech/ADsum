@@ -1,18 +1,32 @@
-# ADsum 5.2.1 for Windows
+# ADsum 5.2.2 for Windows
 
-**Stable release.** Extract the whole ZIP into a new folder. Open **ADsum-5.2.1** and run **ADsum5.exe**. Keep the files together. This unsigned Windows x64 build includes the .NET runtime. You can keep [ADsum 4.1.0](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0) installed and running.
+**Stable release.** Extract the whole ZIP into a new folder. Open **ADsum-5.2.2** and run **ADsum5.exe**. Keep the files together. This unsigned Windows x64 build includes the .NET runtime. You can keep [ADsum 4.1.0](https://github.com/AntonioDomenech/ADsum/releases/tag/v4.1.0) installed and running.
 
-**New in 5.2.1** · **Pause** stops both audio sources and freezes the timer. **Resume** continues the same recording without the break. **Stop recording** finishes the meeting, even while paused.
+**New in 5.2.2** · Leave **Meeting title** blank for an automatic title after Stop. ADsum looks for a specific name and a recognizable detail, such as **Northwind invoice import errors**. A title you type always wins. The Library keeps acronyms and shows up to two lines per title.
 
-**Transcribe on stop** is on by default. Check the model beside the switch before recording. New profiles use **OpenAI GPT Transcribe + Diarization**. It sends audio to OpenAI for two paid passes, one for words and one for speaker labels. Upgrades keep a previously selected model. Choose another model here or in **General** to use it automatically for future recordings. Turn the switch off to save audio and any live draft without automatic processing. **Test audio** always stays local.
+**Pause** stops both audio sources and freezes the timer. **Resume** continues the same recording without the break. **Stop recording** finishes the meeting, even while paused.
+
+**Transcribe on stop** is on by default. Check the model beside the switch before recording. New profiles use **OpenAI GPT Transcribe + Diarization**. It sends audio to OpenAI for two paid passes, one for words and one for speaker labels. Upgrades keep a previously selected model. Choose another model here or in **General** to use it automatically for future recordings. Turn the switch off to skip the full transcript. Automatic titles still work. **Test audio** always stays local.
 
 **System audio → Automatic (follow Windows)** checks your Windows output when recording starts and follows changes during the meeting. You can change the output in Windows even when several devices stay connected.
 
 **Updating from 5.x** · Stop and save your meeting, wait for background work to finish and close the old app. Open the new executable and update any shortcuts. All 5.x versions use the same local profile. Your selected live setting, spelling terms, key and meeting library carry over. New speaker copies can appear as legacy transcripts if you open them in 5.0.
 
+## Automatic titles
+
+Leave the title blank and press **Stop recording**. ADsum saves the audio and any live draft first. You can start another recording while ADsum names the last one. A name you type skips the title request. **Pause** and **Test audio** never request titles.
+
+- **With a live draft**, ADsum sends excerpts of the spoken words to OpenAI. It samples long conversations from beginning to end. A complete title is reused across transcript versions. If the draft has gaps or naming fails, a later cloud transcript can improve the title.
+- **Without a usable draft**, installed local Whisper can read up to six short clips totaling at most 90 seconds. No speaker analysis or extra Library transcript is needed. Turn on **General → OpenAI titles from local clips** to send only the resulting words for a title, even when both transcription switches are off. This option starts off and requires an OpenAI key. A local transcript stays local.
+- **If OpenAI is unavailable**, ADsum looks for a useful phrase in the available speech. If there are no usable words, it uses the recording date and time. The recording remains available for transcription in Library. A failed full transcription keeps any title already saved.
+
+OpenAI title requests cost extra and never upload audio. Live captions and cloud transcription have separate audio settings. Set `ADSUM_LOCAL_TOPIC_ONLY=1` to prevent all OpenAI title requests. To avoid any processing for a recording, type your own title and turn off live captions and transcription on stop.
+
+The Library reads the exact spelling from `adsum-title.json` in the recording folder. Keep it with the meeting when making backups. Existing meetings without this file still use their folder name. The app does not upload an older library on upgrade.
+
 ## Try it safely
 
-1. Wait until your current call and recording finish. For a local test, turn off both **Live transcription** and **Transcribe on stop**. Turn your preferred settings back on afterwards. On **Record**, choose your microphone and leave system audio on **Automatic (follow Windows)**.
+1. Wait until your current call and recording finish. For a local test, turn off **Live transcription**, **Transcribe on stop** and **General → OpenAI titles from local clips**. Turn your preferred settings back on afterwards. On **Record**, choose your microphone and leave system audio on **Automatic (follow Windows)**.
 2. Select **Test audio**. It plays a tone and records six seconds locally. Speak and check both meters. Check Windows microphone permissions and sound settings if a device is missing. Before recording, choose **Refresh** if a recently connected device is missing.
 3. Enter an optional meeting title. Choose **Start recording**, make a short test, then **Stop recording**. Wait for saving to finish. Play the result and check that you can hear both sides before relying on it for a meeting.
 4. Open **Library**. The first list is for new recordings. Switch to **ADsum 4.1 · read-only** to browse the earlier library in place. Check a meeting, its transcript versions and personal notes. Return to **ADsum 5** to work on new recordings.
@@ -70,7 +84,7 @@ Saved keys use Windows Data Protection for your Windows account. **General → R
 
 [OpenAI plans to retire the cloud speaker model on 26 February 2027](https://developers.openai.com/api/docs/deprecations/). This affects both fully cloud options. Local and hybrid speaker analysis use Pyannote.
 
-**General → Load from 4.1** previews combined spelling terms. Review before choosing **Save settings**. Supported cloud modes send those terms with audio. Long uploads can be split into parts. Cloud modes can also use OpenAI to title an unnamed meeting. For an entirely local session, leave live off, choose the local model, skip cloud minutes and keep files out of synced folders.
+**General → Load from 4.1** previews combined spelling terms. Review before choosing **Save settings**. Supported cloud modes send those terms with audio. Long uploads can be split into parts. Cloud modes can also use OpenAI to title an unnamed meeting. For an entirely local session, turn off live transcription and **General → OpenAI titles from local clips**. Choose the local model, skip cloud minutes and keep files out of synced folders.
 
 ## Optional local speech setup
 

@@ -13,6 +13,7 @@ public sealed record MeetingLibraryItem(
     IReadOnlyList<TranscriptVersion> TranscriptVersions)
 {
     public bool HasUnmixedAudio { get; init; }
+    internal bool NeedsTitle { get; init; } = MeetingArtifactStore.NeedsGeneratedTopic(Topic);
     public bool CaptureInterrupted { get; init; }
     public bool IsEmpty { get; init; }
 
